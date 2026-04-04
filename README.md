@@ -112,7 +112,7 @@ echomind config
 - `echomind --help`: See all available options.
 
 ### Keyboard Shortcuts
-- **Recording**: `Enter` to stop, `c` / `Esc` to cancel.
+- **Recording**: `Enter` to stop, `p` / `Space` to pause or resume, `c` / `Esc` to cancel.
 - **Post-Record Menu**: `Up`/`Down` (or `1`-`4`) + `Enter` to choose action.
 - **Transcript Review**: `s` / `Enter` to save transcript, `f` for AI features (speakers, timestamps, translate, summarize, polish), `z` to restore original transcript after summary/polish, `b` to save audio + transcript, `a` to save audio only, `c` to copy to clipboard, `r` to record again, `q` to quit.
 - **Finished**: `o` to open saved file, `c` to copy transcript, `t` to transcribe saved audio, `r` to start again, `q` to exit.

@@ -35,6 +35,7 @@ const (
 	StateTranscriptReview
 	StateTranscriptFeatures
 	StateSavingTranscript
+	StateSavingInProgress
 	StateFinished
 )
 
@@ -57,6 +58,9 @@ type RecordModel struct {
 	noiseFloor float64
 	peakLevel  float64
 	startTime  time.Time
+	pausedTime time.Duration
+	pauseStart time.Time
+	isPaused   bool
 	recordedAt time.Duration
 	tickCount  int
 	blink      bool
@@ -79,21 +83,21 @@ type RecordModel struct {
 	choiceIndex int
 
 	// Transcription state
-	sourceAudioPath             string
-	prompt                      string
-	transcript                  string
-	usedProvider                string
-	usedModel                   string
-	transcribeErr               error
-	transcribeAfterSave         bool
+	sourceAudioPath              string
+	prompt                       string
+	transcript                   string
+	usedProvider                 string
+	usedModel                    string
+	transcribeErr                error
+	transcribeAfterSave          bool
 	returnToReviewAfterAudioSave bool
-	saveAudioWithTranscript     bool
-	transcriptSaved             bool
-	transcriptFileName          string
-	transcriptPath              string
-	transcriptFileNameInput     textinput.Model
-	transcriptFormats           []string
-	transcriptFormatIndex       int
+	saveAudioWithTranscript      bool
+	transcriptSaved              bool
+	transcriptFileName           string
+	transcriptPath               string
+	transcriptFileNameInput      textinput.Model
+	transcriptFormats            []string
+	transcriptFormatIndex        int
 	reviewStatusMsg              string
 	discarded                    bool
 
@@ -111,6 +115,10 @@ type RecordModel struct {
 	featTimestamps  bool
 	featModeIdx     int
 	featTranslateIn textinput.Model
+}
+
+type savedMsg struct {
+	err error
 }
 
 type tickMsg time.Time
@@ -498,6 +506,19 @@ func (m RecordModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyMsg:
 		switch msg.String() {
+		case "p", " ":
+			if m.state == StateRecording {
+				m.isPaused = !m.isPaused
+				if m.recorder != nil {
+					m.recorder.TogglePause()
+				}
+				if m.isPaused {
+					m.pauseStart = time.Now()
+				} else {
+					m.pausedTime += time.Since(m.pauseStart)
+				}
+				return m, nil
+			}
 		case "ctrl+c":
 			m.cleanupRecorder()
 			return m, tea.Quit
@@ -787,6 +808,20 @@ func (m RecordModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 
+	case savedMsg:
+		if msg.err != nil {
+			m.err = msg.err
+			m.state = StateSaving
+			return m, nil
+		}
+		m.state = StateFinished
+		return m, nil
+
+	case spinner.TickMsg:
+		var cmd tea.Cmd
+		m.spinner, cmd = m.spinner.Update(msg)
+		return m, cmd
+
 	case tickMsg:
 		if m.state == StateStarting {
 			m.tickCount++
@@ -806,7 +841,8 @@ func (m RecordModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		if m.state == StateRecording {
 			m.tickCount++
-			m.blink = !m.blink
+			if !m.isPaused {
+				m.blink = !m.blink
 
 			amp := 0.0
 			if m.recorder != nil {
@@ -820,6 +856,7 @@ func (m RecordModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.waveform[i] = m.waveform[i+1]
 			}
 			m.waveform[len(m.waveform)-1] = norm
+			}
 
 			return m, tick()
 		}
@@ -1185,12 +1222,17 @@ func (m RecordModel) View() string {
 		s.WriteString("\n\n")
 
 		indicator := lipgloss.NewStyle().Foreground(ErrorColor).Render("● REC")
-		if !m.blink {
+		if m.isPaused {
+			indicator = lipgloss.NewStyle().Foreground(AccentColor).Render("⏸ PAUSED")
+		} else if !m.blink {
 			indicator = lipgloss.NewStyle().Foreground(MutedColor).Render("● REC")
 		}
 
-		duration := time.Since(m.startTime).Round(time.Second)
-		timerStr := lipgloss.NewStyle().Foreground(SecondaryColor).Bold(true).Render(duration.String())
+		duration := time.Since(m.startTime) - m.pausedTime
+		if m.isPaused {
+			duration = m.pauseStart.Sub(m.startTime) - m.pausedTime
+		}
+		timerStr := lipgloss.NewStyle().Foreground(SecondaryColor).Bold(true).Render(duration.Round(time.Second).String())
 
 		s.WriteString(fmt.Sprintf("%s   %s\n\n", indicator, timerStr))
 
@@ -1410,6 +1452,13 @@ func (m RecordModel) View() string {
 		}
 
 		s.WriteString(StatusStyle.Render("(arrows/tab to navigate, enter to confirm, esc to return to review)"))
+
+	case StateSavingInProgress:
+		s.WriteString(TitleStyle.Render("💾 Saving Recording..."))
+		s.WriteString("\n\n")
+		s.WriteString(fmt.Sprintf("%s Processing and encoding audio file...", m.spinner.View()))
+		s.WriteString("\n\n")
+		s.WriteString(StatusStyle.Render("Please wait"))
 
 	case StateFinished:
 		if m.transcriptSaved && m.audioSaved {

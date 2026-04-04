@@ -21,6 +21,7 @@ type Recorder struct {
 	samples      []float32
 	mu           sync.Mutex
 	isRecording  bool
+	isPaused     bool
 	amplitude    float32
 	sampleRate   uint32
 	recoveryPath string
@@ -41,6 +42,13 @@ func NewRecorder(sampleRate uint32, configDir string) (*Recorder, error) {
 	}, nil
 }
 
+func (r *Recorder) TogglePause() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.isPaused = !r.isPaused
+	return r.isPaused
+}
+
 func (r *Recorder) Start() error {
 	// Open recovery file for appending
 	f, err := os.OpenFile(r.recoveryPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
@@ -57,6 +65,13 @@ func (r *Recorder) Start() error {
 		if !r.isRecording {
 			return
 		}
+		
+		r.mu.Lock()
+		if r.isPaused {
+			r.mu.Unlock()
+			return
+		}
+		r.mu.Unlock()
 
 		samples := make([]float32, frameCount)
 		for i := uint32(0); i < frameCount; i++ {
