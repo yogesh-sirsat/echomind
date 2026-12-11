@@ -9,9 +9,9 @@ import (
 
 var rootCmd = &cobra.Command{
 	Use:   "echomind",
-	Short: "EchoMind is a colorful and animated CLI voice recorder",
-	Long: `A visually engaging terminal interface for recording audio, 
-built with Go, Bubble Tea, and Lipgloss.`,
+	Short: "EchoMind is a colorful and animated CLI voice recorder & AI transcriber",
+	Long: `A visually engaging terminal interface for recording audio and transcribing
+speech with AI, built with Go, Bubble Tea, and Lipgloss.`,
 }
 
 func Execute() {

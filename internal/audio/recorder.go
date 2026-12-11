@@ -1,11 +1,14 @@
 package audio
 
 import (
+	"bytes"
 	"encoding/binary"
+	"errors"
 	"math"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/gen2brain/malgo"
 	"github.com/go-audio/audio"
@@ -125,6 +128,82 @@ func (r *Recorder) GetAmplitude() float32 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.amplitude
+}
+
+func (r *Recorder) SampleCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.samples)
+}
+
+func (r *Recorder) Duration() time.Duration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.sampleRate == 0 {
+		return 0
+	}
+	return time.Duration(len(r.samples)) * time.Second / time.Duration(r.sampleRate)
+}
+
+// EncodeWAV encodes the recorded samples into an in-memory 16-bit mono PCM WAV byte slice.
+func (r *Recorder) EncodeWAV() ([]byte, error) {
+	r.mu.Lock()
+	samples := make([]float32, len(r.samples))
+	copy(samples, r.samples)
+	sampleRate := r.sampleRate
+	r.mu.Unlock()
+
+	if len(samples) == 0 {
+		return nil, errors.New("no audio samples recorded")
+	}
+	return EncodeWAVSamples(samples, sampleRate)
+}
+
+// EncodeWAVSamples encodes float32 mono samples into a 16-bit PCM WAV byte slice.
+func EncodeWAVSamples(samples []float32, sampleRate uint32) ([]byte, error) {
+	if len(samples) == 0 {
+		return nil, errors.New("no audio samples to encode")
+	}
+	if sampleRate == 0 {
+		sampleRate = 44100
+	}
+
+	numSamples := len(samples)
+	dataSize := uint32(numSamples * 2) // 16-bit mono = 2 bytes per sample
+	fileSize := 36 + dataSize
+
+	var buf bytes.Buffer
+	buf.Grow(44 + int(dataSize))
+
+	// RIFF header
+	buf.WriteString("RIFF")
+	_ = binary.Write(&buf, binary.LittleEndian, fileSize)
+	buf.WriteString("WAVE")
+
+	// fmt subchunk
+	buf.WriteString("fmt ")
+	_ = binary.Write(&buf, binary.LittleEndian, uint32(16))     // PCM chunk size
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(1))      // AudioFormat = PCM
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(1))      // NumChannels = 1
+	_ = binary.Write(&buf, binary.LittleEndian, sampleRate)     // SampleRate
+	_ = binary.Write(&buf, binary.LittleEndian, sampleRate*2)   // ByteRate = SampleRate * NumChannels * BitsPerSample/8
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(2))      // BlockAlign = NumChannels * BitsPerSample/8
+	_ = binary.Write(&buf, binary.LittleEndian, uint16(16))     // BitsPerSample = 16
+
+	// data subchunk
+	buf.WriteString("data")
+	_ = binary.Write(&buf, binary.LittleEndian, dataSize)
+
+	for _, s := range samples {
+		if s > 1.0 {
+			s = 1.0
+		} else if s < -1.0 {
+			s = -1.0
+		}
+		_ = binary.Write(&buf, binary.LittleEndian, int16(s*32767))
+	}
+
+	return buf.Bytes(), nil
 }
 
 func (r *Recorder) Save(path string, format string) (string, error) {

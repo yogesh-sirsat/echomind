@@ -8,10 +8,12 @@ import (
 )
 
 type HistoryEntry struct {
-	Timestamp time.Time `json:"timestamp"`
-	FileName  string    `json:"file_name"`
-	FilePath  string    `json:"file_path"`
-	Format    string    `json:"format"`
+	Timestamp      time.Time `json:"timestamp"`
+	FileName       string    `json:"file_name"`
+	FilePath       string    `json:"file_path"`
+	Format         string    `json:"format"`
+	Type           string    `json:"type,omitempty"`            // "audio" (default) or "transcript"
+	TranscriptPath string    `json:"transcript_path,omitempty"` // optional linked transcript path
 }
 
 func GetHistoryFile() (string, error) {
@@ -47,6 +49,10 @@ func LoadHistory() ([]HistoryEntry, error) {
 }
 
 func AddToHistory(entry HistoryEntry) error {
+	if entry.Type == "" {
+		entry.Type = "audio"
+	}
+
 	history, err := LoadHistory()
 	if err != nil {
 		return err

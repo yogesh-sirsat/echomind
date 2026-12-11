@@ -20,8 +20,18 @@ type item struct {
 	entry config.HistoryEntry
 }
 
-func (i item) Title() string       { return i.entry.FileName }
-func (i item) Description() string { return fmt.Sprintf("%s | %s", i.entry.Timestamp.Format("2006-01-02 15:04"), i.entry.FilePath) }
+func (i item) Title() string {
+	icon := "🎙️ "
+	if i.entry.Type == "transcript" {
+		icon = "📝 "
+	}
+	return icon + i.entry.FileName
+}
+
+func (i item) Description() string {
+	return fmt.Sprintf("%s | %s", i.entry.Timestamp.Format("2006-01-02 15:04"), i.entry.FilePath)
+}
+
 func (i item) FilterValue() string { return i.entry.FileName }
 
 type itemDelegate struct{}
@@ -57,7 +67,7 @@ func InitialHistoryModel(entries []config.HistoryEntry) HistoryModel {
 	}
 
 	l := list.New(items, list.NewDefaultDelegate(), 0, 0)
-	l.Title = "📊 Recording History"
+	l.Title = "📊 Recording & Transcript History"
 	l.SetShowStatusBar(true)
 	l.SetFilteringEnabled(true)
 	l.Styles.Title = TitleStyle
