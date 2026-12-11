@@ -64,3 +64,25 @@ func TestSplitSamplesToWAVBatches(t *testing.T) {
 		}
 	}
 }
+
+func TestComputeRMSRemovesDC(t *testing.T) {
+	// Constant DC offset should yield 0 AC RMS
+	dc := []float32{0.25, 0.25, 0.25, 0.25}
+	if got := ComputeRMS(dc); got != 0 {
+		t.Fatalf("expected 0 RMS for pure DC offset, got %f", got)
+	}
+
+	// Symmetric square wave +/-0.5 should yield 0.5 RMS
+	sq := []float32{0.5, -0.5, 0.5, -0.5}
+	if got := ComputeRMS(sq); got < 0.49 || got > 0.51 {
+		t.Fatalf("expected ~0.5 RMS, got %f", got)
+	}
+}
+
+func TestRecorderStopAndCloseIdempotent(t *testing.T) {
+	r := &Recorder{}
+	r.Stop()
+	r.Stop()
+	r.Close()
+	r.Close()
+}

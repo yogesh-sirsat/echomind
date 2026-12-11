@@ -46,3 +46,27 @@ func TestSavingTranscriptFieldCount(t *testing.T) {
 		t.Fatalf("transcriptOnly fields = %d, want 3", got)
 	}
 }
+
+func TestNormalizeWaveformLevelSilenceAndSpeech(t *testing.T) {
+	noise := 0.02
+	peak := 0.08
+
+	// Steady 0.02 background noise should adapt and gate cleanly to 0
+	var norm float64
+	for i := 0; i < 40; i++ {
+		norm, noise, peak = normalizeWaveformLevel(0.02, noise, peak)
+	}
+	if norm != 0 {
+		t.Fatalf("expected steady background noise to gate to 0, got %f", norm)
+	}
+
+	// Moderate speech above noise should be strictly between 0 and 1 (not pegged!)
+	soft, _, _ := normalizeWaveformLevel(0.05, noise, peak)
+	loud, _, _ := normalizeWaveformLevel(0.15, noise, peak)
+	if soft <= 0 || soft >= 0.9 {
+		t.Fatalf("expected moderate speech in (0, 0.9), got %f", soft)
+	}
+	if loud <= soft || loud > 1.0 {
+		t.Fatalf("expected louder speech (%f) > soft (%f) and <= 1.0", loud, soft)
+	}
+}

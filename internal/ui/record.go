@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -53,6 +54,8 @@ type RecordModel struct {
 	spinner    spinner.Model
 	viewport   viewport.Model
 	waveform   []float64
+	noiseFloor float64
+	peakLevel  float64
 	startTime  time.Time
 	recordedAt time.Duration
 	tickCount  int
@@ -220,6 +223,8 @@ func newSessionModel(cfg config.Config, mode RecordMode, sourcePath string, prom
 		spinner:                 sp,
 		viewport:                vp,
 		waveform:                make([]float64, 70),
+		noiseFloor:              0.005,
+		peakLevel:               0.08,
 		recorder:                rec,
 		err:                     recErr,
 		fileNameInput:           fni,
@@ -389,10 +394,11 @@ func (m RecordModel) isTextInputFocused() bool {
 	return false
 }
 
-func (m RecordModel) cleanupRecorder() {
+func (m *RecordModel) cleanupRecorder() {
 	if m.recorder != nil {
 		m.recorder.Stop()
 		m.recorder.Close()
+		m.recorder = nil
 	}
 }
 
@@ -804,13 +810,16 @@ func (m RecordModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 			amp := 0.0
 			if m.recorder != nil {
-				amp = float64(m.recorder.GetAmplitude())
+				amp = float64(m.recorder.ConsumeAmplitude())
 			}
+
+			var norm float64
+			norm, m.noiseFloor, m.peakLevel = normalizeWaveformLevel(amp, m.noiseFloor, m.peakLevel)
 
 			for i := 0; i < len(m.waveform)-1; i++ {
 				m.waveform[i] = m.waveform[i+1]
 			}
-			m.waveform[len(m.waveform)-1] = amp * 40.0
+			m.waveform[len(m.waveform)-1] = norm
 
 			return m, tick()
 		}
@@ -1196,14 +1205,18 @@ func (m RecordModel) View() string {
 				startIdx = 0
 			}
 			for _, v := range m.waveform[startIdx:] {
-				barLen := int(v * 30)
+				barLen := int(math.Round(v * 30))
 				if barLen > 30 {
 					barLen = 30
 				}
-				if barLen < 1 && v > 0.01 {
+				if barLen < 1 && v > 0.05 {
 					barLen = 1
 				}
-				s.WriteString(lipgloss.NewStyle().Foreground(MainColor).Render(strings.Repeat("█", barLen)) + "\n")
+				if barLen == 0 {
+					s.WriteString(StatusStyle.Render("·") + "\n")
+				} else {
+					s.WriteString(lipgloss.NewStyle().Foreground(MainColor).Render(strings.Repeat("█", barLen)) + "\n")
+				}
 			}
 		}
 
@@ -1494,8 +1507,53 @@ func wrapText(text string, width int) string {
 	return strings.Join(out, "\n")
 }
 
+func normalizeWaveformLevel(amp, noiseFloor, peakLevel float64) (norm, nextNoise, nextPeak float64) {
+	if noiseFloor <= 0 {
+		noiseFloor = 0.005
+	}
+	if peakLevel < 0.08 {
+		peakLevel = 0.08
+	}
+
+	if amp < noiseFloor {
+		noiseFloor = noiseFloor*0.7 + amp*0.3
+	} else if amp < noiseFloor*2.2 {
+		noiseFloor = noiseFloor*0.97 + amp*0.03
+	}
+	if noiseFloor < 0.0015 {
+		noiseFloor = 0.0015
+	} else if noiseFloor > 0.08 {
+		noiseFloor = 0.08
+	}
+
+	gate := noiseFloor*1.35 + 0.002
+	signal := amp - gate
+	if signal <= 0 {
+		peakLevel = peakLevel * 0.985
+		if peakLevel < 0.08 {
+			peakLevel = 0.08
+		}
+		return 0, noiseFloor, peakLevel
+	}
+
+	if signal > peakLevel {
+		peakLevel = peakLevel*0.4 + signal*0.6
+	} else {
+		peakLevel = peakLevel * 0.985
+	}
+	if peakLevel < 0.08 {
+		peakLevel = 0.08
+	}
+
+	ratio := signal / peakLevel
+	if ratio > 1.0 {
+		ratio = 1.0
+	}
+	return math.Pow(ratio, 0.65), noiseFloor, peakLevel
+}
+
 func renderHorizontalWave(waveform []float64) string {
-	maxHalfHeight := 3 // 3 up, 3 down, 1 center = 7 lines total
+	maxHalfHeight := 4 // 4 up, 4 down, 1 center = 9 lines total
 	var lines []string
 
 	width := len(waveform)
@@ -1510,8 +1568,13 @@ func renderHorizontalWave(waveform []float64) string {
 
 	center := maxHalfHeight
 	for col, v := range waveform {
-		h := int(v * float64(maxHalfHeight))
-		if h < 1 && v > 0.02 {
+		if v < 0 {
+			v = 0
+		} else if v > 1 {
+			v = 1
+		}
+		h := int(math.Round(v * float64(maxHalfHeight)))
+		if h == 0 && v > 0.08 {
 			h = 1
 		}
 

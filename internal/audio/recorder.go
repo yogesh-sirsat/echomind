@@ -72,16 +72,11 @@ func (r *Recorder) Start() error {
 			_ = binary.Write(r.recoveryFile, binary.LittleEndian, samples)
 		}
 
-		var sum float32
-		for _, s := range samples {
-			if s < 0 {
-				sum += -s
-			} else {
-				sum += s
-			}
-		}
 		if frameCount > 0 {
-			r.amplitude = sum / float32(frameCount)
+			rms := ComputeRMS(samples)
+			if rms > r.amplitude {
+				r.amplitude = rms
+			}
 		}
 		r.mu.Unlock()
 	}
@@ -106,21 +101,36 @@ func (r *Recorder) Start() error {
 }
 
 func (r *Recorder) Stop() {
+	r.mu.Lock()
 	r.isRecording = false
+	dev := r.device
+	r.device = nil
+	r.mu.Unlock()
+
+	if dev != nil {
+		dev.Stop()
+		dev.Uninit()
+	}
+
+	r.mu.Lock()
 	if r.recoveryFile != nil {
-		r.recoveryFile.Close()
+		_ = r.recoveryFile.Close()
 		r.recoveryFile = nil
 	}
-	if r.device != nil {
-		r.device.Stop()
-		r.device.Uninit()
-	}
+	r.mu.Unlock()
 }
 
 func (r *Recorder) Close() {
-	if r.context != nil {
-		r.context.Uninit()
-		r.context.Free()
+	r.Stop()
+
+	r.mu.Lock()
+	ctx := r.context
+	r.context = nil
+	r.mu.Unlock()
+
+	if ctx != nil {
+		ctx.Uninit()
+		ctx.Free()
 	}
 }
 
@@ -128,6 +138,34 @@ func (r *Recorder) GetAmplitude() float32 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.amplitude
+}
+
+// ConsumeAmplitude returns the peak RMS amplitude observed since the previous call and resets it.
+func (r *Recorder) ConsumeAmplitude() float32 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	amp := r.amplitude
+	r.amplitude = 0
+	return amp
+}
+
+// ComputeRMS returns the DC-removed root-mean-square amplitude of samples in [0, 1+].
+func ComputeRMS(samples []float32) float32 {
+	if len(samples) == 0 {
+		return 0
+	}
+	var mean float64
+	for _, s := range samples {
+		mean += float64(s)
+	}
+	mean /= float64(len(samples))
+
+	var sqSum float64
+	for _, s := range samples {
+		d := float64(s) - mean
+		sqSum += d * d
+	}
+	return float32(math.Sqrt(sqSum / float64(len(samples))))
 }
 
 func (r *Recorder) SampleCount() int {
