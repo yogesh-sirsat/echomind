@@ -42,7 +42,7 @@ func TestEncodeWAVSamplesEmpty(t *testing.T) {
 }
 
 func TestSplitSamplesToWAVBatches(t *testing.T) {
-	// 5 seconds at 16 kHz = 80000 samples -> split into 2s chunks => 3 chunks (2s, 2s, 1s)
+	// 5 seconds at 16 kHz = 80000 samples -> split with max 2s => 3 balanced chunks (~1.67s each)
 	samples := make([]float32, 16000*5)
 	for i := range samples {
 		samples[i] = 0.1
@@ -55,10 +55,13 @@ func TestSplitSamplesToWAVBatches(t *testing.T) {
 	if len(chunks) != 3 {
 		t.Fatalf("expected 3 chunks, got %d", len(chunks))
 	}
-	if chunks[0].Offset != 0 || chunks[1].Offset != 2*time.Second || chunks[2].Offset != 4*time.Second {
-		t.Fatalf("unexpected chunk offsets: %v, %v, %v", chunks[0].Offset, chunks[1].Offset, chunks[2].Offset)
+	if chunks[0].Offset != 0 || chunks[1].Offset <= chunks[0].Offset || chunks[2].Offset <= chunks[1].Offset {
+		t.Fatalf("unexpected non-increasing chunk offsets: %v, %v, %v", chunks[0].Offset, chunks[1].Offset, chunks[2].Offset)
 	}
 	for i, ch := range chunks {
+		if ch.Duration > 2*time.Second {
+			t.Fatalf("chunk %d duration %v exceeds max 2s", i, ch.Duration)
+		}
 		if ch.MimeType != "audio/wav" || !bytes.Equal(ch.Data[0:4], []byte("RIFF")) {
 			t.Fatalf("chunk %d invalid WAV", i)
 		}

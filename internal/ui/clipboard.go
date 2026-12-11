@@ -2,10 +2,13 @@ package ui
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
 	"strings"
+
+	"github.com/aymanbagabas/go-osc52/v2"
 )
 
 // copyToClipboard copies text to the system clipboard across Linux, macOS, and Windows.
@@ -42,8 +45,35 @@ func copyToClipboard(text string) error {
 				}
 			}
 		}
+
+		// Fall back to OSC 52 terminal clipboard escape sequence (supported by Ghostty,
+		// Kitty, Alacritty, WezTerm, VS Code, iTerm2, Windows Terminal, etc.).
+		if err := writeOSC52Clipboard(text); err == nil {
+			return nil
+		}
+
 		return fmt.Errorf("no clipboard tool found (install xclip, xsel, or wl-clipboard)")
 	}
+}
+
+func writeOSC52Clipboard(text string) error {
+	tty, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	defer tty.Close()
+	return writeOSC52To(tty, text)
+}
+
+func writeOSC52To(w io.Writer, text string) error {
+	seq := osc52.New(text)
+	if os.Getenv("TMUX") != "" {
+		seq = seq.Tmux()
+	} else if os.Getenv("STY") != "" {
+		seq = seq.Screen()
+	}
+	_, err := seq.WriteTo(w)
+	return err
 }
 
 func defaultDirectoryPlaceholder() string {

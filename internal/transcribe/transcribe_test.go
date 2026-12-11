@@ -182,6 +182,35 @@ func TestShiftTimestampsAndBatches(t *testing.T) {
 	}
 }
 
+func TestTranscribeBatchesSkipsSilentChunk(t *testing.T) {
+	callCount := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		callCount++
+		w.Header().Set("Content-Type", "application/json")
+		if callCount == 1 {
+			_, _ = w.Write([]byte(`{"candidates":[{"content":{"parts":[{"text":"First batch speech."}]},"finishReason":"STOP"}]}`))
+		} else {
+			// Batch 2 has no speech / instrumental outro -> STOP with empty parts
+			_, _ = w.Write([]byte(`{"candidates":[{"finishReason":"STOP"}]}`))
+		}
+	}))
+	defer srv.Close()
+
+	tr := NewGeminiTranscriber("test-key", "gemini-transcribe-1", srv.URL)
+	chunks := []audio.AudioChunk{
+		{Data: []byte("chunk1"), MimeType: "audio/wav", Offset: 0},
+		{Data: []byte("chunk2"), MimeType: "audio/wav", Offset: 10 * time.Minute},
+	}
+
+	res, err := TranscribeBatches(context.Background(), tr, chunks, TranscribeOptions{}, nil)
+	if err != nil {
+		t.Fatalf("expected silent chunk to be skipped cleanly, got error: %v", err)
+	}
+	if res.Text != "First batch speech." {
+		t.Fatalf("got %q, want %q", res.Text, "First batch speech.")
+	}
+}
+
 func TestGeminiTranscriberAPIError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)

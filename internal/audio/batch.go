@@ -58,13 +58,13 @@ func SplitSamplesToWAVBatches(samples []float32, sampleRate uint32, maxChunkDura
 		maxChunkDuration = 10 * time.Minute
 	}
 
-	samplesPerChunk := int(maxChunkDuration.Seconds() * float64(targetRate))
-	if samplesPerChunk <= 0 || samplesPerChunk >= len(workSamples) {
+	maxSamplesPerChunk := int(maxChunkDuration.Seconds() * float64(targetRate))
+	if maxSamplesPerChunk <= 0 || maxSamplesPerChunk >= len(workSamples) {
 		wavBytes, err := EncodeWAVSamples(workSamples, targetRate)
 		if err != nil {
 			return nil, err
 		}
-		dur := time.Duration(len(workSamples)) * time.Second / time.Duration(targetRate)
+		dur := time.Duration(float64(len(workSamples)) / float64(targetRate) * float64(time.Second))
 		return []AudioChunk{{
 			Data:     wavBytes,
 			MimeType: "audio/wav",
@@ -72,6 +72,10 @@ func SplitSamplesToWAVBatches(samples []float32, sampleRate uint32, maxChunkDura
 			Duration: dur,
 		}}, nil
 	}
+
+	// Balance chunk lengths evenly so we never create a tiny trailing 1-2s orphan chunk
+	numChunks := (len(workSamples) + maxSamplesPerChunk - 1) / maxSamplesPerChunk
+	samplesPerChunk := (len(workSamples) + numChunks - 1) / numChunks
 
 	var chunks []AudioChunk
 	for start := 0; start < len(workSamples); start += samplesPerChunk {
@@ -83,8 +87,8 @@ func SplitSamplesToWAVBatches(samples []float32, sampleRate uint32, maxChunkDura
 		if err != nil {
 			return nil, err
 		}
-		offset := time.Duration(start) * time.Second / time.Duration(targetRate)
-		dur := time.Duration(end-start) * time.Second / time.Duration(targetRate)
+		offset := time.Duration(float64(start) / float64(targetRate) * float64(time.Second))
+		dur := time.Duration(float64(end-start) / float64(targetRate) * float64(time.Second))
 		chunks = append(chunks, AudioChunk{
 			Data:     wavBytes,
 			MimeType: "audio/wav",
@@ -103,7 +107,8 @@ func SplitAudioFile(path string, mimeType string, maxChunkDuration time.Duration
 	}
 
 	ext := strings.ToLower(filepath.Ext(path))
-	if ext == ".wav" {
+	wavContent := ext == ".wav" || isWAVFile(path)
+	if wavContent {
 		chunks, err := splitWAVFile(path, maxChunkDuration)
 		if err == nil && len(chunks) > 0 {
 			return chunks, nil
@@ -111,7 +116,7 @@ func SplitAudioFile(path string, mimeType string, maxChunkDuration time.Duration
 	}
 
 	// For non-WAV files (mp3, flac, ogg, m4a), try splitting with ffmpeg if installed
-	if _, err := exec.LookPath("ffmpeg"); err == nil && ext != ".wav" {
+	if _, err := exec.LookPath("ffmpeg"); err == nil && !wavContent {
 		chunks, splitErr := splitWithFFmpeg(path, maxChunkDuration)
 		if splitErr == nil && len(chunks) > 0 {
 			return chunks, nil
@@ -258,6 +263,20 @@ func wavBytesDuration(data []byte) time.Duration {
 	}
 	dataSize := len(data) - 44
 	return time.Duration(float64(dataSize)/float64(byteRate)) * time.Second
+}
+
+func isWAVFile(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var hdr [12]byte
+	n, err := f.Read(hdr[:])
+	if err != nil || n < 12 {
+		return false
+	}
+	return bytes.Equal(hdr[0:4], []byte("RIFF")) && bytes.Equal(hdr[8:12], []byte("WAVE"))
 }
 
 func downsampleLinear(samples []float32, srcRate, dstRate uint32) []float32 {

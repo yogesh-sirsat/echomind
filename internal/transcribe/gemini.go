@@ -133,6 +133,9 @@ func (g *GeminiTranscriber) Transcribe(ctx context.Context, audioData []byte, mi
 	if err != nil {
 		return "", err
 	}
+	if strings.TrimSpace(res.Text) == "" {
+		return "", fmt.Errorf("Gemini returned an empty transcription")
+	}
 	return res.Text, nil
 }
 
@@ -218,6 +221,15 @@ func (g *GeminiTranscriber) TranscribeWithOptions(ctx context.Context, audioData
 
 	text, langCode, finishReason := extractTranscriptFromResponse(parsed, opts.Diarization)
 	if text == "" {
+		// Clean STOP with no text means this audio segment had no detectable speech
+		// (e.g. silence or instrumental outro). Let TranscribeBatches skip empty segments.
+		if finishReason == "STOP" || finishReason == "" {
+			return TranscribeResult{
+				Text:         "",
+				Model:        targetModel,
+				LanguageCode: langCode,
+			}, nil
+		}
 		return TranscribeResult{}, fmt.Errorf("Gemini returned an empty transcription (finishReason=%s)", finishReason)
 	}
 

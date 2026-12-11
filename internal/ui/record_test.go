@@ -1,6 +1,10 @@
 package ui
 
-import "testing"
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
 
 func TestOpenTargetForFinished(t *testing.T) {
 	audioOnly := RecordModel{
@@ -68,5 +72,17 @@ func TestNormalizeWaveformLevelSilenceAndSpeech(t *testing.T) {
 	}
 	if loud <= soft || loud > 1.0 {
 		t.Fatalf("expected louder speech (%f) > soft (%f) and <= 1.0", loud, soft)
+	}
+}
+
+func TestWriteOSC52To(t *testing.T) {
+	var buf bytes.Buffer
+	if err := writeOSC52To(&buf, "hello echomind"); err != nil {
+		t.Fatalf("writeOSC52To failed: %v", err)
+	}
+	got := buf.String()
+	// Base64("hello echomind") == "aGVsbG8gZWNob21pbmQ="
+	if !strings.Contains(got, "\x1b]52;c;aGVsbG8gZWNob21pbmQ=") {
+		t.Fatalf("unexpected OSC52 sequence: %q", got)
 	}
 }
