@@ -4,7 +4,7 @@ use crate::config::Config;
 use base64::Engine;
 use std::error::Error;
 use std::net::{TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -37,6 +37,7 @@ pub struct LiveSession {
     error: Option<String>,
     finished: bool,
     dropped_audio_chunks: AtomicU64,
+    input_stopped: AtomicBool,
 }
 
 impl LiveSession {
@@ -75,6 +76,7 @@ impl LiveSession {
             error: None,
             finished: false,
             dropped_audio_chunks,
+            input_stopped: AtomicBool::new(false),
         })
     }
 
@@ -111,7 +113,7 @@ impl LiveSession {
 
     /// Flush the final partial audio and wait briefly for Gemini's last transcript update.
     pub fn finish(&mut self) -> Result<String, String> {
-        if let Err(mpsc::TrySendError::Full(_)) = self.sender.try_send(Command::Finish) {
+        if !self.request_end() {
             self.error = Some(
                 "Gemini Live audio queue did not drain; retry with post-record transcription"
                     .into(),
@@ -155,8 +157,26 @@ impl LiveSession {
         }
     }
 
+    /// Stop streaming microphone input without waiting for Gemini's final transcript response.
+    pub fn stop_audio(&self) {
+        let _ = self.request_end();
+    }
+
+    fn request_end(&self) -> bool {
+        if self.input_stopped.load(Ordering::Relaxed) {
+            return true;
+        }
+        match self.sender.try_send(Command::Finish) {
+            Ok(()) | Err(mpsc::TrySendError::Disconnected(_)) => {
+                self.input_stopped.store(true, Ordering::Relaxed);
+                true
+            }
+            Err(mpsc::TrySendError::Full(_)) => false,
+        }
+    }
+
     pub fn cancel(&mut self) {
-        let _ = self.sender.try_send(Command::Finish);
+        self.stop_audio();
     }
 
     fn accept(&mut self, event: Event) {

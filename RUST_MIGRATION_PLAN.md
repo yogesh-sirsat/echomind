@@ -172,7 +172,7 @@ Use this checklist in migration pull requests and do not declare parity based on
 
 The migration is complete when all checklist items pass; existing Go config and history work without data loss; supported platform artifacts install and run on clean machines; provider and headless workflows behave as documented; Go and Rust release triggers cannot overlap; a tagged Rust release has been rehearsed and published; and the Go baseline remains recoverable from its tag and Git history.
 
-## Current migration status (Checkpoint 17)
+## Current migration status (Checkpoint 18)
 
 The Go application remains the production version. Rust has useful, tested Windows-host slices, but this is not a release-ready replacement. The status below distinguishes implemented paths from partial parity so later sessions do not mistake a working command for a finished feature.
 
@@ -185,6 +185,8 @@ The Go application remains the production version. Rust has useful, tested Windo
 - Interactive history with open-file actions, a complete Go-config field editor, a local executable/`em` installer that leaves PATH changes to the user, transcript review with copy/Gemini summarize/polish/retry/restore, and per-recording folder/name/format/quality choices.
 - WAV export plus optional `ffmpeg` MP3/FLAC recording export, configured horizontal/vertical live waveform, optional non-WAV duration splitting, and interrupted-recording recovery compatible with legacy Go `recovery.bin` input.
 - Opt-in Gemini Live transcription over a separate bidirectional WebSocket session. It streams mono 16 kHz PCM while recording, displays interim/final text, and keeps post-record transcription as the fallback. Live uses a separate configurable model and is disabled by default.
+- Voice-note-only save works with Live disabled and does not require an API key. Post-record transcription can be selected independently of Live. When Live is enabled, the recording UI explains that audio is streamed during capture; save-only skips Live transcript waiting/review and does not make a post-record transcription request.
+- Recording transcription reports which batch is currently being processed. Cancellation of in-flight blocking HTTP calls remains outstanding.
 - Mocked provider and Gemini text-generation tests, config/history fixtures, TUI rendering tests, and Windows-native Rust test/Clippy passes.
 
 ### Remaining work for the next checkpoints
@@ -193,7 +195,7 @@ The Go application remains the production version. Rust has useful, tested Windo
 
 - [x] Implement opt-in Gemini Live transcription alongside post-record transcription. (Checkpoint 17; real API/model and microphone behavior still require manual validation.)
 - [x] Add transcript copy, retry, summarize, polish, and restore-original actions. (Checkpoint 15; platform clipboard and real Gemini requests still need manual validation.)
-- [ ] Make recording transcription and Gemini text actions cancellable and show batch progress; they currently show a spinner while a blocking request runs.
+- [ ] Cancel in-flight provider requests and Gemini text actions. Gemini batch progress is now shown during recording transcription, but current blocking HTTP requests still run to completion/timeout before control returns.
 - [x] Complete config editing for output directory/format/quality, waveform orientation, translation language, custom vocabulary, model, and API-key entry without ever rendering a secret. (Checkpoint 16.)
 - [x] Add history actions to open linked files and report when a referenced file was moved or deleted. (Checkpoint 16.)
 - [x] Implement recovery after interruption and cleanup on user cancel. Validate recovery and cleanup on target hardware. (Checkpoint 16.)
@@ -217,11 +219,11 @@ The Go application remains the production version. Rust has useful, tested Windo
 
 ### Next checkpoint order
 
-1. Validate the new Gemini Live path with a real API key and microphone, including setup, interim/final text, pause/resume, stop, and post-record fallback. Add reconnect behavior if the manual checks show it is needed.
-2. Add request cancellation and visible batch progress, then exercise MP3/FLAC encode/split with ffmpeg installed and absent.
+1. Validate the Gemini Live path with a real API key and microphone, including setup, interim/final text, pause/resume, stop, and post-record fallback. Add reconnect behavior if the manual checks show it is needed.
+2. Add cancellation for in-flight HTTP requests and Gemini text actions, then exercise MP3/FLAC encode/split with ffmpeg installed and absent. Batch progress is implemented for recording transcription.
 3. Run hosted Linux/Windows/macOS CI and manual microphone, recovery, clipboard, codec, API, and installer checks.
 4. Rehearse Rust release archives only after the native matrix and Go/Rust trigger separation are verified. Keep GoReleaser as the production release path until that checkpoint.
 
 ### Future audio customization scope
 
-Checkpoint 17 adds opt-in live speech transcription while retaining the Go-matching recording choices from Checkpoint 16: output directory, file format, quality, waveform orientation, and per-recording name/folder/format/quality. Future product scope can add optional start/end trimming, loudness normalization with a selectable target, noise reduction, channel/sample-rate/bit-depth controls, export presets and metadata, and a non-destructive preview before saving. These are proposals for later checkpoints, not current behavior.
+Checkpoint 18 confirms independent voice-note-only, post-record transcription, and opt-in Live workflows while retaining the Go-matching recording choices from Checkpoint 16: output directory, file format, quality, waveform orientation, and per-recording name/folder/format/quality. Future product scope can add optional start/end trimming, loudness normalization with a selectable target, noise reduction, channel/sample-rate/bit-depth controls, export presets and metadata, and a non-destructive preview before saving. These are proposals for later checkpoints, not current behavior.

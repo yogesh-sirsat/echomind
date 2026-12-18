@@ -350,6 +350,16 @@ impl GeminiTranscriber {
         options: &TranscriptionOptions,
         batch_minutes: u8,
     ) -> Result<String, Box<dyn Error>> {
+        self.transcribe_file_with_options_progress(path, options, batch_minutes, |_, _| {})
+    }
+
+    pub fn transcribe_file_with_options_progress(
+        &self,
+        path: &Path,
+        options: &TranscriptionOptions,
+        batch_minutes: u8,
+        mut progress: impl FnMut(usize, usize),
+    ) -> Result<String, Box<dyn Error>> {
         let extension = path
             .extension()
             .and_then(|value| value.to_str())
@@ -377,8 +387,10 @@ impl GeminiTranscriber {
                 }
             }
         }
+        let total_batches = chunks.len();
         let mut transcripts = Vec::new();
         for (index, chunk) in chunks.iter().enumerate() {
+            progress(index + 1, total_batches);
             let mut transcript =
                 self.transcribe_bytes_with_options(&chunk.bytes, &chunk.mime, options)?;
             if options.timestamps && !transcript.is_empty() && !chunk.offset.is_zero() {
@@ -387,7 +399,6 @@ impl GeminiTranscriber {
             if !transcript.trim().is_empty() {
                 transcripts.push(transcript.trim().to_owned());
             }
-            let _batch_number = index + 1;
         }
         if transcripts.is_empty() {
             return Err("no speech detected in audio".into());
@@ -613,7 +624,16 @@ pub fn transcribe_file(
     path: &Path,
     prompt: Option<&str>,
 ) -> Result<String, Box<dyn Error>> {
-    transcribe_file_with_options(
+    transcribe_file_with_progress(config, path, prompt, |_, _| {})
+}
+
+pub fn transcribe_file_with_progress(
+    config: &Config,
+    path: &Path,
+    prompt: Option<&str>,
+    mut progress: impl FnMut(usize, usize),
+) -> Result<String, Box<dyn Error>> {
+    transcribe_file_with_options_progress(
         config,
         path,
         &TranscriptionOptions {
@@ -629,6 +649,7 @@ pub fn transcribe_file(
             prompt: prompt.map(str::to_owned),
         },
         config.batch_minutes.unwrap_or(10),
+        &mut progress,
     )
 }
 
@@ -637,6 +658,16 @@ pub fn transcribe_file_with_options(
     path: &Path,
     options: &TranscriptionOptions,
     batch_minutes: u8,
+) -> Result<String, Box<dyn Error>> {
+    transcribe_file_with_options_progress(config, path, options, batch_minutes, |_, _| {})
+}
+
+pub fn transcribe_file_with_options_progress(
+    config: &Config,
+    path: &Path,
+    options: &TranscriptionOptions,
+    batch_minutes: u8,
+    mut progress: impl FnMut(usize, usize),
 ) -> Result<String, Box<dyn Error>> {
     match config.ai_provider.trim().to_ascii_lowercase().as_str() {
         "openai" | "groq" => {
@@ -668,11 +699,12 @@ pub fn transcribe_file_with_options(
                     options.prompt.as_deref().unwrap_or_default()
                 ))
             };
+            progress(1, 1);
             OpenAiCompatibleTranscriber::from_config(config)?
                 .transcribe_file(path, prompt.as_deref())
         }
         "gemini" | "google" | "" => GeminiTranscriber::from_config(config)?
-            .transcribe_file_with_options(path, options, batch_minutes),
+            .transcribe_file_with_options_progress(path, options, batch_minutes, &mut progress),
         provider => Err(format!(
             "unsupported AI provider {provider:?} (supported: gemini, openai, groq)"
         )

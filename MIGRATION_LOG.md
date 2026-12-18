@@ -279,3 +279,36 @@ Start with transcript copy and Gemini summarize/polish/retry, then continue in t
 Validate Live with a Gemini API key and microphone, then implement cancellation and batch progress for the post-record transcription and Gemini text actions. Exercise ffmpeg paths and complete the native OS/release validation gates before any Rust release cutover.
 
 Suggested commit message: `feat(rust): add opt-in Gemini Live transcription`
+
+## Checkpoint 18 - Independent voice-note and transcription workflows
+
+**Date:** 2026-12-19
+**Branch:** `rust-rewrite`
+
+### Changes
+
+- Kept Live transcription opt-in and clarified the three distinct recording uses: save a voice note with Live disabled and no API key, transcribe after recording with Live disabled, or enable Live for interim text while capturing.
+- Stops Live microphone input as soon as capture stops. The post-record choice can still use Live's final text; save-only does not wait for that response or open transcript review, and discard closes the session and removes recovery data.
+- Added a clear post-record screen note explaining that Live sends audio during capture and should be turned off for voice-note-only use.
+- Added active Gemini batch progress to recording transcription. The progress message identifies the current batch, including batches created by WAV or optional ffmpeg splitting.
+- Updated the README and migration status to distinguish code-complete behavior from unverified device/API behavior. Go sources and GoReleaser remain unchanged.
+
+### Verification
+
+- `cargo fmt --check` passed.
+- `cargo check --locked --offline` passed.
+- `cargo clippy --locked --offline --all-targets -- -D warnings` passed; tests were not executed.
+- `git diff --check` passed.
+- No real API key, Gemini Live session, microphone session, or ffmpeg encode/split was used.
+
+### Remaining gaps
+
+- In-flight blocking HTTP transcription and Gemini text requests cannot yet be cancelled from the TUI. Batch progress is visible, but the current request runs until completion or its configured timeout.
+- Credentialed Gemini/API, Live mode and model, microphone, ffmpeg-present/absent, native OS, installer, and release checks remain open. Therefore this checkpoint is not a release-readiness declaration.
+- GoReleaser remains the production release path. Rust release packaging and tag ownership are unchanged.
+
+### Next checkpoint
+
+Add safe cancellation for provider requests and Gemini text actions, then perform credentialed and device validation where available. Continue with ffmpeg and native platform/release gates before deciding whether Rust is ready to replace the Go CLI.
+
+Suggested commit message: `feat(rust): clarify voice note and transcription flows`

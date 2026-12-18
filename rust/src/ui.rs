@@ -219,7 +219,7 @@ pub fn render_post_record_menu(
         content[4],
     );
     frame.render_widget(
-        Paragraph::new(format!("File: {}.{format} | Folder: {} | Quality: {}\nUp/Down: select | Enter: confirm | f: format | q: quality | n: name | a: folder\ns: save | t: transcribe | b: both | d: discard", preview.file_name, preview.directory, preview.quality)),
+        Paragraph::new(format!("File: {}.{format} | Folder: {} | Quality: {}\nSave keeps audio without saving a transcript. If Live is enabled, audio is sent during recording.\nTurn Live off for voice-note-only use. Up/Down: select | Enter: confirm | f: format | q: quality | n: name | a: folder\ns: save | t: transcribe | b: both | d: discard", preview.file_name, preview.directory, preview.quality)),
         content[5],
     );
 }

@@ -271,24 +271,37 @@ fn run_event_loop(
                     return Err(io::Error::other("no microphone samples were captured").into());
                 }
                 capture.pause().map_err(io::Error::other)?;
-                let live_transcript = live.as_mut().map(LiveSession::finish);
+                if let Some(session) = live.as_ref() {
+                    session.stop_audio();
+                }
                 let selection =
                     run_post_record_menu(terminal, elapsed, capture.dropped_chunks(), config)?;
                 let choice = selection.choice;
                 if choice == PostRecordChoice::Discard {
+                    if let Some(session) = live.as_mut() {
+                        session.cancel();
+                    }
                     clear_recovery(recovery)?;
                     return Ok(());
                 }
+                let wants_transcription = matches!(
+                    choice,
+                    PostRecordChoice::TranscribeOnly | PostRecordChoice::SaveAndTranscribe
+                );
+                let live_transcript = if wants_transcription {
+                    live.as_mut().map(LiveSession::finish)
+                } else {
+                    if let Some(session) = live.as_mut() {
+                        session.cancel();
+                    }
+                    None
+                };
                 let audio_path = match choice {
                     PostRecordChoice::Save | PostRecordChoice::SaveAndTranscribe => Some(
                         save_recording(samples, capture.sample_rate, capture.channels, &selection)?,
                     ),
                     _ => None,
                 };
-                let wants_transcription = matches!(
-                    choice,
-                    PostRecordChoice::TranscribeOnly | PostRecordChoice::SaveAndTranscribe
-                );
                 let temporary_audio = if wants_transcription && audio_path.is_none() {
                     Some(save_temporary_recording(
                         samples,
@@ -942,6 +955,11 @@ pub fn review_transcript_and_save(
     result
 }
 
+enum TranscriptionProgressEvent {
+    Batch(usize, usize),
+    Finished(Result<String, String>),
+}
+
 fn transcribe_with_progress(
     terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
     config: &Config,
@@ -949,23 +967,42 @@ fn transcribe_with_progress(
 ) -> Result<String, Box<dyn Error>> {
     let config = config.clone();
     let audio_path = audio_path.to_path_buf();
-    let (sender, receiver) = mpsc::channel::<Result<String, String>>();
+    let provider_label = config.ai_provider.clone();
+    let (sender, receiver) = mpsc::channel::<TranscriptionProgressEvent>();
     let worker = std::thread::spawn(move || {
-        let result = transcribe::transcribe_file(&config, &audio_path, None)
-            .map_err(|error| error.to_string());
-        let _ = sender.send(result);
+        let progress_sender = sender.clone();
+        let result = transcribe::transcribe_file_with_progress(
+            &config,
+            &audio_path,
+            None,
+            move |current, total| {
+                let _ = progress_sender.send(TranscriptionProgressEvent::Batch(current, total));
+            },
+        )
+        .map_err(|error| error.to_string());
+        let _ = sender.send(TranscriptionProgressEvent::Finished(result));
     });
     let spinner = ["|", "/", "-", "\\"];
     let mut frame_index = 0;
+    let mut batch_status = String::from("Preparing audio…");
     let result = loop {
         let status = format!(
-            "{} Transcribing with Gemini/API provider. Please wait...",
-            spinner[frame_index % spinner.len()]
+            "{} Transcribing with {}. {}",
+            spinner[frame_index % spinner.len()],
+            provider_label,
+            batch_status
         );
         terminal.draw(|frame| render_recording_shell(frame, &status))?;
         frame_index += 1;
         match receiver.recv_timeout(Duration::from_millis(120)) {
-            Ok(result) => break result,
+            Ok(TranscriptionProgressEvent::Batch(current, total)) => {
+                batch_status = if total > 1 {
+                    format!("Batch {current} of {total}")
+                } else {
+                    String::from("One audio request")
+                };
+            }
+            Ok(TranscriptionProgressEvent::Finished(result)) => break result,
             Err(mpsc::RecvTimeoutError::Timeout) => continue,
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 break Err("transcription worker stopped unexpectedly".into());
