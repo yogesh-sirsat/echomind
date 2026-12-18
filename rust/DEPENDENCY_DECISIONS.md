@@ -15,6 +15,13 @@ Status: initial prototype selections. Revisit these before they become permanent
 - The current prototype accepts F32, I16 and U16 microphone samples. Other formats report a clear error and must be added before declaring device compatibility.
 - CPAL's current platform notes require ALSA development files on Linux even when optional PipeWire/PulseAudio/JACK backends are enabled. Its current CoreAudio backend lists macOS 14.2 as the minimum. That macOS minimum may be stricter than EchoMind's existing Go build; verify the actual product support target before locking CPAL 0.18.2 as final.
 
+## HTTP transcription
+
+- **Reqwest 0.13.5** is used with its blocking client, multipart form, JSON, and Rustls features. The CLI path is synchronous today, so blocking Reqwest avoids adding an async runtime just for the initial headless request. The timeout is bounded at three minutes.
+- Rustls avoids requiring system OpenSSL libraries in release environments. Its selected crypto provider currently adds AWS-LC build cost; CI should measure that on all native runners.
+- Provider keys are resolved from existing config first, then provider-specific environment variables, then `ECHOMIND_API_KEY`. Tests inject an environment lookup function and use a local mock HTTP server; they never need real provider credentials.
+- This checkpoint implements OpenAI/Groq compatible multipart transcription only. Gemini and advanced options remain explicit gaps.
+
 ## Rust version and dependency policy
 
 - Keep Rust 1.85 as the declared minimum until a real dependency requires a higher version and that change is documented.
@@ -27,3 +34,4 @@ Status: initial prototype selections. Revisit these before they become permanent
 - Crossterm cross-platform terminal support: <https://docs.rs/crossterm/latest/crossterm/>
 - CPAL platform backends and Linux build dependencies: <https://github.com/RustAudio/cpal>
 - CPAL release history: <https://github.com/RustAudio/cpal/releases>
+- Reqwest blocking multipart docs: <https://docs.rs/reqwest/latest/reqwest/blocking/multipart/> and <https://docs.rs/reqwest/latest/reqwest/blocking/>
