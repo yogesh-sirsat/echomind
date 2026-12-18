@@ -243,3 +243,39 @@ Prototype Gemini Live transcription without removing post-record transcription. 
 ### Next checkpoint
 
 Start with transcript copy and Gemini summarize/polish/retry, then continue in the ordered checklist in `RUST_MIGRATION_PLAN.md`. Keep the Go release workflow unchanged.
+
+## Checkpoint 17 - Opt-in Gemini Live transcription
+
+**Date:** 2026-12-19
+**Branch:** `rust-rewrite`
+
+### Changes
+
+- Added an opt-in Gemini Live toggle and a separate Live model setting. Live transcription is disabled by default, uses the existing Gemini API key resolution, and is available alongside the existing post-record transcription flow.
+- Added a blocking WebSocket client on a worker thread. It waits for Gemini's setup acknowledgement, streams bounded audio chunks as mono 16 kHz little-endian PCM, receives interim and final input transcription, and closes the audio stream when recording stops.
+- Added real-time transcript display during capture, including interim text, a Live connection/error status, and a count when the bounded Live queue drops audio chunks. Captured audio remains available for saving and post-record retry if Live fails or returns no transcript.
+- Added handling for configured transcription mode, speaker labels, custom vocabulary, and Live word timestamps when the service includes segment offsets. Live mode switches to VERBATIM when diarization or timestamps are requested.
+- Added Tungstenite with Rustls native roots. Documented why the WebSocket client is blocking and why Live remains opt-in in `rust/DEPENDENCY_DECISIONS.md`.
+- Updated the config editor, README, migration plan, and this log. The Go implementation, GoReleaser configuration, and Go release workflows remain unchanged.
+
+### Verification
+
+- `cargo fmt --check` passed.
+- `cargo check --locked --offline` passed.
+- `cargo clippy --locked --offline --all-targets -- -D warnings` passed; test targets compiled but tests were not executed.
+- `git diff --check` passed.
+- No real Gemini API session, API key, microphone capture, or native Linux/macOS runtime was used.
+
+### Limitations
+
+- Live service/model access and the exact transcription settings must be validated with a real API key and microphone. Post-record transcription remains available as fallback.
+- Reconnection is not implemented. When a Live session fails or Gemini closes it, the UI reports the issue and the captured audio can still be transcribed after recording.
+- The Live worker uses a bounded queue; overflow is reported as dropped chunks and can leave gaps in the Live transcript. The saved recording path is independent.
+- The client requests audio response modality as required by the current Live WebSocket setup, with a transcription-only instruction; generated audio is not played.
+- Credentialed API, device, pause/resume, and OS matrix checks remain release gates. GoReleaser remains the production release path.
+
+### Next checkpoint
+
+Validate Live with a Gemini API key and microphone, then implement cancellation and batch progress for the post-record transcription and Gemini text actions. Exercise ffmpeg paths and complete the native OS/release validation gates before any Rust release cutover.
+
+Suggested commit message: `feat(rust): add opt-in Gemini Live transcription`

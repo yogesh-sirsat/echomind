@@ -24,6 +24,13 @@ Status: initial prototype selections. Revisit these before they become permanent
 - Gemini files above 14 MiB use Google's resumable Files API upload protocol. The temporary file is deleted after transcription, including when generation fails. PCM WAV input can be split in memory at the configured duration; timestamps are offset when requested. Other formats are uploaded whole. No audio decoding crate was added: the WAV splitter preserves PCM chunks and updates RIFF sizes without decoding samples.
 - The initial provider slice supported OpenAI/Groq compatible multipart transcription. Gemini file upload, PCM WAV batching, mode, diarization, vocabulary, timestamps, translation, and prompt options are now implemented. OpenAI/Groq advanced options remain limited to their compatible API behavior.
 
+## Gemini Live WebSocket
+
+- **Tungstenite 0.30.0** provides the blocking WebSocket client for the opt-in Gemini Live session. The app already uses worker threads around synchronous capture and HTTP work, so this avoids introducing an async runtime solely for one WebSocket feature.
+- The `rustls-tls-native-roots` feature uses Rustls with the operating system's trusted root certificates and avoids an OpenSSL dependency. The dependency is used only for Gemini Live; the existing post-record provider path remains on blocking Reqwest.
+- Live audio is converted to mono 16 kHz signed 16-bit little-endian PCM before it enters the bounded session queue. The queue prevents the microphone callback from waiting on network activity; if it fills, the UI reports dropped Live chunks and saved audio can still use the post-record transcription path.
+- Live remains disabled by default. The WebSocket behavior, model availability, and account access have not been validated against a real Gemini API session. Keep the dependency selection provisional until the native OS matrix and credentialed manual check pass.
+
 ## Rust version and dependency policy
 
 - Keep Rust 1.85 as the declared minimum until a real dependency requires a higher version and that change is documented.

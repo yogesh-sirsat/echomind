@@ -376,6 +376,11 @@ pub fn render_config_editor(
                 "not configured"
             }
         ),
+        format!("Gemini Live model: {}", config.live_model),
+        format!(
+            "Live transcription: {}",
+            yes_no(config.live_transcription_enabled)
+        ),
         format!("Transcription mode: {mode}"),
         format!(
             "Speaker diarization: {}",

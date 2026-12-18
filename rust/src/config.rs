@@ -14,6 +14,10 @@ pub struct Config {
     pub waveform_orientation: String,
     pub ai_provider: String,
     pub ai_model: String,
+    #[serde(default)]
+    pub live_model: String,
+    #[serde(default)]
+    pub live_transcription_enabled: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -49,6 +53,8 @@ impl Default for Config {
             waveform_orientation: "horizontal".into(),
             ai_provider: "gemini".into(),
             ai_model: "gemini-transcribe-1".into(),
+            live_model: "gemini-live-1".into(),
+            live_transcription_enabled: false,
             api_key: None,
             ai_base_url: None,
             transcription_mode: Some("smart".into()),
@@ -82,6 +88,9 @@ impl Config {
         }
         if self.ai_model.is_empty() {
             self.ai_model = default_model_for_provider(&self.ai_provider).into();
+        }
+        if self.live_model.is_empty() {
+            self.live_model = defaults.live_model;
         }
         if self.transcription_mode.as_deref() != Some("verbatim") {
             self.transcription_mode = Some("smart".into());

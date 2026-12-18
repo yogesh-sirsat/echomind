@@ -1,6 +1,7 @@
 use crate::audio::AudioCapture;
 use crate::clipboard;
 use crate::config::{self, Config};
+use crate::live::LiveSession;
 use crate::transcribe;
 use crate::ui::{
     render_live_recording, render_post_record_menu, render_recording_shell,
@@ -124,6 +125,17 @@ pub fn run() -> Result<(), Box<dyn Error>> {
     let recovery_path = config_directory.join("rust-recovery.bin");
     recover_interrupted_recording(&config, &recovery_path)?;
     let mut capture = AudioCapture::start_default().map_err(io::Error::other)?;
+    let mut live = if config.live_transcription_enabled {
+        match LiveSession::start(&config) {
+            Ok(session) => Some(session),
+            Err(error) => {
+                eprintln!("Gemini Live unavailable; recording remains available: {error}");
+                None
+            }
+        }
+    } else {
+        None
+    };
     fs::create_dir_all(
         recovery_path
             .parent()
@@ -141,6 +153,9 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         "Microphone active: {} Hz, {} channel(s)",
         capture.sample_rate, capture.channels
     );
+    if live.is_some() {
+        status.push_str("\nGemini Live transcription is connecting");
+    }
 
     let mut terminal = ratatui::init();
     let result = run_event_loop(
@@ -153,6 +168,7 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         &mut status,
         &config,
         &mut recovery,
+        &mut live,
     );
     ratatui::restore();
     drop(recovery);
@@ -172,11 +188,36 @@ fn run_event_loop(
     status: &mut String,
     config: &Config,
     recovery: &mut File,
+    live: &mut Option<LiveSession>,
 ) -> Result<(), Box<dyn Error>> {
     loop {
-        drain_audio(capture, samples, recovery)?;
+        drain_audio(capture, samples, recovery, live.as_ref())?;
+        if let Some(session) = live.as_mut() {
+            session.poll();
+        }
         let elapsed = elapsed_time(*paused, *started, *prior_elapsed);
         terminal.draw(|frame| {
+            let live_display = live
+                .as_ref()
+                .map(|session| {
+                    format!(
+                        "\nLive transcript: {}\n{}",
+                        session.transcript(),
+                        session.interim()
+                    )
+                })
+                .unwrap_or_default();
+            let live_error = live
+                .as_ref()
+                .and_then(LiveSession::error)
+                .map(|error| format!("\nLive status: {error}"))
+                .unwrap_or_default();
+            let live_drops = live
+                .as_ref()
+                .map(LiveSession::dropped_audio_chunks)
+                .filter(|count| *count > 0)
+                .map(|count| format!("\nLive audio chunks skipped: {count}"))
+                .unwrap_or_default();
             let text = format!(
                 "{}\nElapsed: {}\nCaptured samples: {}\nDropped callback blocks: {}",
                 status,
@@ -184,7 +225,12 @@ fn run_event_loop(
                 samples.len(),
                 capture.dropped_chunks()
             );
-            render_live_recording(frame, &text, samples, &config.waveform_orientation);
+            render_live_recording(
+                frame,
+                &format!("{text}{live_display}{live_error}{live_drops}"),
+                samples,
+                &config.waveform_orientation,
+            );
         })?;
 
         if !event::poll(Duration::from_millis(50))? {
@@ -199,6 +245,9 @@ fn run_event_loop(
         match key.code {
             KeyCode::Char('c') | KeyCode::Esc => {
                 clear_recovery(recovery)?;
+                if let Some(session) = live.as_mut() {
+                    session.cancel();
+                }
                 return Ok(());
             }
             KeyCode::Char('p') | KeyCode::Char(' ') => {
@@ -208,7 +257,7 @@ fn run_event_loop(
                     *paused = false;
                     *status = "Microphone resumed".into();
                 } else {
-                    drain_audio(capture, samples, recovery)?;
+                    drain_audio(capture, samples, recovery, live.as_ref())?;
                     capture.pause().map_err(io::Error::other)?;
                     *prior_elapsed += started.elapsed();
                     *paused = true;
@@ -216,12 +265,13 @@ fn run_event_loop(
                 }
             }
             KeyCode::Enter => {
-                drain_audio(capture, samples, recovery)?;
+                drain_audio(capture, samples, recovery, live.as_ref())?;
                 let elapsed = elapsed_time(*paused, *started, *prior_elapsed);
                 if samples.is_empty() {
                     return Err(io::Error::other("no microphone samples were captured").into());
                 }
                 capture.pause().map_err(io::Error::other)?;
+                let live_transcript = live.as_mut().map(LiveSession::finish);
                 let selection =
                     run_post_record_menu(terminal, elapsed, capture.dropped_chunks(), config)?;
                 let choice = selection.choice;
@@ -253,7 +303,16 @@ fn run_event_loop(
                         .as_deref()
                         .or_else(|| temporary_audio.as_ref().map(|temp| temp.path.as_path()))
                         .ok_or("no audio source available for transcription")?;
-                    transcribe_with_progress(terminal, config, source).and_then(|text| {
+                    let transcript = live_transcript
+                        .as_ref()
+                        .and_then(|result| result.as_ref().ok())
+                        .filter(|text| !text.trim().is_empty())
+                        .cloned();
+                    let text = match transcript {
+                        Some(text) => Ok(text),
+                        None => transcribe_with_progress(terminal, config, source),
+                    };
+                    text.and_then(|text| {
                         match run_transcript_review(terminal, &text, config, Some(source))? {
                             Some((format, reviewed)) => save_transcript_for_recording(
                                 audio_path.as_deref(),
@@ -347,8 +406,12 @@ fn drain_audio(
     capture: &AudioCapture,
     samples: &mut Vec<f32>,
     recovery: &mut File,
+    live: Option<&LiveSession>,
 ) -> Result<(), String> {
     while let Some(chunk) = capture.try_next_samples()? {
+        if let Some(session) = live {
+            session.send_samples(&chunk, capture.sample_rate, capture.channels);
+        }
         for sample in &chunk {
             recovery
                 .write_all(&sample.to_le_bytes())

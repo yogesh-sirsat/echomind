@@ -150,22 +150,22 @@ fn run_config_editor(
             }
             match key.code {
                 KeyCode::Up | KeyCode::Char('k') => selected = selected.saturating_sub(1),
-                KeyCode::Down | KeyCode::Char('j') => selected = (selected + 1).min(12),
+                KeyCode::Down | KeyCode::Char('j') => selected = (selected + 1).min(14),
                 KeyCode::Left | KeyCode::Right | KeyCode::Enter => {
-                    if !matches!(selected, 0 | 5 | 6 | 10 | 11) {
+                    if !matches!(selected, 0 | 5 | 6 | 7 | 12 | 13) {
                         change_config_value(&mut config, selected, key.code != KeyCode::Left);
                         changed = true;
                     }
                 }
-                KeyCode::Char(character) if matches!(selected, 0 | 5 | 6 | 10 | 11) => {
+                KeyCode::Char(character) if matches!(selected, 0 | 5 | 6 | 7 | 12 | 13) => {
                     edit_config_text(&mut config, selected, Some(character));
                     changed = true;
                 }
-                KeyCode::Backspace if matches!(selected, 0 | 5 | 6 | 10 | 11) => {
+                KeyCode::Backspace if matches!(selected, 0 | 5 | 6 | 7 | 12 | 13) => {
                     edit_config_text(&mut config, selected, None);
                     changed = true;
                 }
-                KeyCode::Delete if matches!(selected, 0 | 5 | 6 | 10 | 11) => {
+                KeyCode::Delete if matches!(selected, 0 | 5 | 6 | 7 | 12 | 13) => {
                     clear_config_text(&mut config, selected);
                     changed = true;
                 }
@@ -210,13 +210,14 @@ fn change_config_value(config: &mut echomind::config::Config, selected: usize, f
             config.ai_model =
                 echomind::config::default_model_for_provider(&config.ai_provider).into();
         }
-        7 => {
+        8 => config.live_transcription_enabled = !config.live_transcription_enabled,
+        9 => {
             let verbatim = config.transcription_mode.as_deref() == Some("verbatim");
             config.transcription_mode = Some(if verbatim { "smart" } else { "verbatim" }.into());
         }
-        8 => config.speaker_diarization = !config.speaker_diarization,
-        9 => config.include_timestamps = !config.include_timestamps,
-        12 => {
+        10 => config.speaker_diarization = !config.speaker_diarization,
+        11 => config.include_timestamps = !config.include_timestamps,
+        14 => {
             let batches = [5, 10, 15];
             let index = batches
                 .iter()
@@ -255,8 +256,9 @@ fn edit_config_text(
         0 => &mut config.default_directory,
         5 => &mut config.ai_model,
         6 => config.api_key.get_or_insert_with(String::new),
-        10 => config.translate_to.get_or_insert_with(String::new),
-        11 => config.custom_vocabulary.get_or_insert_with(String::new),
+        7 => &mut config.live_model,
+        12 => config.translate_to.get_or_insert_with(String::new),
+        13 => config.custom_vocabulary.get_or_insert_with(String::new),
         _ => return,
     };
     if let Some(character) = character {
@@ -273,8 +275,9 @@ fn clear_config_text(config: &mut echomind::config::Config, selected: usize) {
         0 => config.default_directory.clear(),
         5 => config.ai_model.clear(),
         6 => config.api_key = None,
-        10 => config.translate_to = None,
-        11 => config.custom_vocabulary = None,
+        7 => config.live_model.clear(),
+        12 => config.translate_to = None,
+        13 => config.custom_vocabulary = None,
         _ => {}
     }
 }
@@ -458,11 +461,13 @@ mod tests {
     #[test]
     fn config_editor_toggles_features_and_cycles_batch_length() {
         let mut config = Config::default();
-        change_config_value(&mut config, 7, true);
         change_config_value(&mut config, 8, true);
         change_config_value(&mut config, 9, true);
-        change_config_value(&mut config, 12, true);
+        change_config_value(&mut config, 10, true);
+        change_config_value(&mut config, 11, true);
+        change_config_value(&mut config, 14, true);
         assert_eq!(config.transcription_mode.as_deref(), Some("verbatim"));
+        assert!(config.live_transcription_enabled);
         assert!(config.speaker_diarization);
         assert!(config.include_timestamps);
         assert_eq!(config.batch_minutes, Some(15));
