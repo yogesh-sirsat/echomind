@@ -9,6 +9,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod audio;
 pub mod config;
+pub mod record;
 pub mod ui;
 
 /// EchoMind command line interface.

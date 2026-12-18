@@ -8,6 +8,7 @@ fn main() -> ExitCode {
             println!("EchoMind Rust {} — migration scaffold", echomind::VERSION);
             ExitCode::SUCCESS
         }
+        Some(echomind::Command::Record) => report_result(echomind::record::run()),
         Some(echomind::Command::Config) => run_config(),
         Some(echomind::Command::History) => run_history(),
         Some(command) => {

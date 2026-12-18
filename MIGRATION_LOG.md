@@ -163,4 +163,38 @@ Build the first usable recording flow by connecting a Ratatui event loop to CPAL
 
 ### Next checkpoint
 
-Connect the renderer and capture adapter to the `record` command with an event loop. Implement start, pause/resume, stop, cancel, elapsed time and WAV output first, with tests for WAV encoding and sample conversion. Keep MP3/FLAC work and release claims separate until cross-platform checks pass.
+Verify the recording flow on real microphone hardware and Linux/macOS CI. Then add the Go post-record action menu and config-driven format selection; preserve WAV as the safe baseline while MP3/FLAC support is evaluated.
+
+## Checkpoint 5 — First usable Rust recording flow
+
+**Date:** 2026-12-18  
+**Branch:** `rust-rewrite`
+
+### Changes
+
+- Connected the `record` command to CPAL microphone capture and a Ratatui/Crossterm event loop.
+- Implemented Enter to stop and save WAV, `p`/Space to pause and resume, and `c`/Escape to cancel without saving.
+- Added elapsed-time display excluding paused time, captured-sample count, microphone sample rate/channel display, and dropped callback-block count.
+- Implemented 16-bit PCM RIFF/WAV encoding with checked size/rate arithmetic and tests for headers, sample boundaries, and invalid format inputs.
+- Recordings save under the configured default directory, including leading `~` expansion, as `recording_<unix-seconds>.wav`.
+- Updated `rust/README.md` to reflect the now-connected recording command and clearly list missing post-record menu and MP3/FLAC behavior.
+
+### Verification
+
+- `cargo fmt --check` passed.
+- `cargo test --locked --offline` passed (11 tests).
+- `cargo clippy --locked --offline --all-targets -- -D warnings` passed.
+- CPAL/Ratatui graph compiles for the installed Windows MSVC host target.
+
+### Current limitations and risks
+
+- No real microphone hardware interaction was possible in this automated check. Device capture, pause behavior, callback queue pressure, and saved WAV playback need manual validation.
+- Linux and macOS targets are not installed in this environment and remain unverified.
+- The callback queue deliberately drops complete chunks when full. UI exposes a count, but the app currently still saves the resulting audio; a later checkpoint should warn or reject recordings with drops.
+- The current UI saves immediately on Enter to the configured folder. It does not yet show the Go post-record choice/save dialog or honor configured MP3/FLAC formats.
+- Filenames use Unix seconds, so two recordings started in the same second can collide. Add collision-safe naming before treating the recording flow as production-ready.
+- Existing `transcript`, `install`, interactive `config`, and interactive `history` behavior is still incomplete.
+
+### Next checkpoint
+
+Manually validate microphone and WAV output on Windows, then run CI builds on Linux/macOS with their native audio prerequisites. Add collision-safe filenames and a post-record action menu/configurable WAV/MP3/FLAC selection only after those runtime checks establish a safe baseline.

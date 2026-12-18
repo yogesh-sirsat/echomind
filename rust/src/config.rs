@@ -142,7 +142,7 @@ pub fn load_config(path: &Path) -> io::Result<Config> {
 
 pub fn save_config(path: &Path, mut config: Config) -> io::Result<()> {
     config.apply_defaults();
-    config.default_directory = expand_home(&config.default_directory);
+    config.default_directory = expand_path(&config.default_directory);
     write_json_atomically(path, &config)
 }
 
@@ -206,7 +206,7 @@ fn home_dir() -> Option<PathBuf> {
     }
 }
 
-fn expand_home(path: &str) -> String {
+pub fn expand_path(path: &str) -> String {
     if path == "~" {
         return home_dir()
             .unwrap_or_else(|| PathBuf::from(path))
