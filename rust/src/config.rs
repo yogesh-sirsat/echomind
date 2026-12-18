@@ -86,7 +86,10 @@ impl Config {
         if self.transcription_mode.as_deref() != Some("verbatim") {
             self.transcription_mode = Some("smart".into());
         }
-        self.batch_minutes = Some(self.batch_minutes.unwrap_or(10).clamp(1, 15));
+        self.batch_minutes = Some(match self.batch_minutes.unwrap_or(10) {
+            0 => 10,
+            minutes => minutes.min(15),
+        });
     }
 }
 
@@ -116,6 +119,14 @@ pub fn config_dir() -> io::Result<PathBuf> {
                 "could not determine home directory",
             )
         })
+}
+
+pub fn config_file() -> io::Result<PathBuf> {
+    Ok(config_dir()?.join("config.json"))
+}
+
+pub fn history_file() -> io::Result<PathBuf> {
+    Ok(config_dir()?.join("history.json"))
 }
 
 pub fn load_config(path: &Path) -> io::Result<Config> {
@@ -156,6 +167,15 @@ pub fn load_history(path: &Path) -> io::Result<Vec<HistoryEntry>> {
     serde_json::from_slice(&data).map_err(invalid_data)
 }
 
+pub fn add_to_history(path: &Path, mut entry: HistoryEntry) -> io::Result<()> {
+    if entry.r#type.as_deref().is_none_or(str::is_empty) {
+        entry.r#type = Some("audio".into());
+    }
+    let mut entries = load_history(path)?;
+    entries.insert(0, entry);
+    write_json_atomically(path, &entries)
+}
+
 fn write_json_atomically<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
@@ -174,9 +194,16 @@ fn invalid_data(error: serde_json::Error) -> io::Error {
 }
 
 fn home_dir() -> Option<PathBuf> {
-    env::var_os("HOME")
-        .or_else(|| env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
+    #[cfg(windows)]
+    {
+        env::var_os("USERPROFILE")
+            .or_else(|| env::var_os("HOME"))
+            .map(PathBuf::from)
+    }
+    #[cfg(not(windows))]
+    {
+        env::var_os("HOME").map(PathBuf::from)
+    }
 }
 
 fn expand_home(path: &str) -> String {
@@ -196,7 +223,10 @@ fn expand_home(path: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Config, HistoryEntry, default_model_for_provider, load_history, parse_vocabulary};
+    use super::{
+        Config, HistoryEntry, add_to_history, default_model_for_provider, load_config,
+        load_history, parse_vocabulary, save_config,
+    };
     use std::fs;
 
     #[test]
@@ -239,5 +269,41 @@ mod tests {
             parse_vocabulary(" Alpha, Beta,Alpha,, "),
             vec!["Alpha", "Beta"]
         );
+    }
+
+    #[test]
+    fn config_round_trip_preserves_values_and_defaults() {
+        let dir = std::env::temp_dir().join(format!("echomind-config-test-{}", std::process::id()));
+        let path = dir.join("config.json");
+        let config = Config {
+            ai_provider: "groq".into(),
+            ai_model: "whisper-large-v3-turbo".into(),
+            api_key: Some("test-key".into()),
+            ..Config::default()
+        };
+        save_config(&path, config.clone()).unwrap();
+        let loaded = load_config(&path).unwrap();
+        assert_eq!(loaded, config);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn history_add_prepends_and_defaults_type_to_audio() {
+        let dir =
+            std::env::temp_dir().join(format!("echomind-history-test-{}", std::process::id()));
+        let path = dir.join("history.json");
+        let entry = HistoryEntry {
+            timestamp: "2026-12-18T12:00:00Z".into(),
+            file_name: "clip.wav".into(),
+            file_path: "/recordings/clip.wav".into(),
+            format: "wav".into(),
+            r#type: None,
+            transcript_path: None,
+        };
+        add_to_history(&path, entry).unwrap();
+        let entries = load_history(&path).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].r#type.as_deref(), Some("audio"));
+        fs::remove_dir_all(dir).unwrap();
     }
 }

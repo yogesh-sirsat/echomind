@@ -98,4 +98,35 @@ Capture the Go CLI/release baseline, then implement configuration/history data m
 
 ### Next checkpoint
 
-Add integration tests for config/history persistence and path behavior, then wire the Rust `config` and `history` commands to non-destructive initial behavior. After that, evaluate and document audio/TUI crate choices across all target platforms before implementing capture.
+Evaluate and document audio/TUI crate choices across all target platforms, then prototype terminal rendering and audio capture behind small interfaces before committing to a full UI/audio dependency set.
+
+## Checkpoint 3 — Config/history persistence and read-only commands
+
+**Date:** 2026-12-18  
+**Branch:** `rust-rewrite`
+
+### Changes
+
+- Added standard config/history file path helpers under `~/.echomind`, with Windows home lookup preferring `USERPROFILE` and Unix lookup using `HOME`.
+- Added atomic JSON persistence helpers, config save/load, and history insertion. History entries are prepended and entries without a type default to `audio`, matching Go behavior.
+- Corrected batch default handling: zero/missing means 10 minutes; values above 15 are capped at 15, matching Go's config normalization.
+- Wired `echomind config` as an initial read-only settings report and `echomind history` as a plain-text history listing. The API key is never printed; only whether one is configured is shown. These are intentionally useful first steps, not claims of parity with the Go interactive screens.
+- Added round-trip persistence tests and a beginner-oriented `rust/README.md` with toolchain, build, test, and current functionality instructions.
+- No Go source, GoReleaser configuration, or GitHub release workflow was changed.
+
+### Verification
+
+- `cargo fmt --check` passed.
+- `cargo test --locked --offline` passed (8 tests, including Go JSON fixtures, round-trip persistence, history prepend/default type, and CLI parsing).
+- `cargo clippy --locked --offline --all-targets -- -D warnings` passed.
+
+### Current limitations
+
+- `config` prints settings but does not yet provide the Go interactive editor or write user config from the command.
+- `history` is a text listing, not the interactive browser; `install`, `record`, and `transcript` remain scaffolds.
+- Atomic replacement behavior still needs testing on Windows with an existing destination file before relying on config writes in production.
+- Audio and TUI crate choices have not been finalized. Check support, native requirements, licenses, and cross-target build implications before starting those features.
+
+### Next checkpoint
+
+Compare stable audio capture and terminal UI crate options against the project's Windows/Linux/macOS release matrix. Build tiny prototypes that compile for supported targets and validate microphone lifecycle/platform requirements before implementing full recording behavior.
