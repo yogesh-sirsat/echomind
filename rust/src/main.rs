@@ -29,15 +29,6 @@ fn run_transcript(args: echomind::TranscriptArgs) -> ExitCode {
                 "interactive transcript review is not implemented yet; use --plain or --out".into(),
             );
         }
-        if args.diarize || args.timestamps || args.mode.is_some() || args.translate.is_some() {
-            return Err("this Rust checkpoint does not yet support diarization, timestamps, mode, or translation options".into());
-        }
-        if args.batch_minutes.is_some() {
-            return Err(
-                "long-audio batching is not implemented in the Rust transcription path yet".into(),
-            );
-        }
-
         let mut config = echomind::config::load_config(&echomind::config::config_file()?)?;
         if let Some(provider) = args.provider {
             config.ai_provider = provider.clone();
@@ -50,19 +41,31 @@ fn run_transcript(args: echomind::TranscriptArgs) -> ExitCode {
         }
 
         let audio_path = std::path::PathBuf::from(echomind::config::expand_path(&audio_arg));
-        let mut prompt_parts = Vec::new();
-        if let Some(vocabulary) = args.vocab.filter(|value| !value.trim().is_empty()) {
-            prompt_parts.push(format!(
-                "Use these spelling hints when appropriate: {}",
-                vocabulary.trim()
-            ));
+        let options = echomind::transcribe::TranscriptionOptions {
+            mode: args.mode.or(config.transcription_mode.clone()),
+            diarize: args.diarize || config.speaker_diarization,
+            timestamps: args.timestamps || config.include_timestamps,
+            translate_to: args.translate.or(config.translate_to.clone()),
+            custom_vocabulary: args
+                .vocab
+                .as_deref()
+                .or(config.custom_vocabulary.as_deref())
+                .map(echomind::config::parse_vocabulary)
+                .unwrap_or_default(),
+            prompt: args.prompt,
+        };
+        if options.mode.as_deref().is_some_and(|mode| {
+            !mode.eq_ignore_ascii_case("smart") && !mode.eq_ignore_ascii_case("verbatim")
+        }) {
+            return Err("transcription mode must be either 'smart' or 'verbatim'".into());
         }
-        if let Some(prompt) = args.prompt.filter(|value| !value.trim().is_empty()) {
-            prompt_parts.push(prompt.trim().to_owned());
-        }
-        let prompt = (!prompt_parts.is_empty()).then(|| prompt_parts.join(". "));
-        let transcript =
-            echomind::transcribe::transcribe_file(&config, &audio_path, prompt.as_deref())?;
+        let batch_minutes = args.batch_minutes.or(config.batch_minutes).unwrap_or(10);
+        let transcript = echomind::transcribe::transcribe_file_with_options(
+            &config,
+            &audio_path,
+            &options,
+            batch_minutes,
+        )?;
 
         if let Some(output_arg) = args.out {
             let output = std::path::PathBuf::from(echomind::config::expand_path(&output_arg));

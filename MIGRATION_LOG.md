@@ -31,7 +31,7 @@ Review native CI results, add Gemini and long-audio batching behind provider-neu
 
 ## Checkpoint 10 - Gemini API transcription
 
-**Date:** 2026-12-19  
+**Date:** 2026-12-19
 **Branch:** `rust-rewrite`
 
 ### Changes
@@ -58,3 +58,36 @@ Review native CI results, add Gemini and long-audio batching behind provider-neu
 ### Next step
 
 Port Gemini Files API upload and long-audio batch handling, then map the provider-specific transcription options and validate against a real Gemini API key without logging it. Review hosted Rust CI and preserve the Go release pipeline during all follow-up work.
+
+## Checkpoint 11 - Gemini Files API, WAV batching, and transcription options
+
+**Date:** 2026-12-19
+**Branch:** `rust-rewrite`
+
+### Changes
+
+- Added Gemini resumable Files API upload for payloads larger than 14 MiB, with API key authentication, upload finalization, file URI use in `generateContent`, and best-effort deletion of the temporary remote file after generation succeeds or fails.
+- Added PCM WAV duration batching. The splitter preserves the RIFF format/data headers, writes corrected chunk lengths, avoids tiny trailing chunks, and records offsets for timestamp shifting. Non-WAV audio is sent as one request; Gemini Files API handles large bodies.
+- Connected transcript CLI/config options to Gemini: smart or verbatim mode, speaker diarization, timestamps, translation, custom vocabulary, prompt, and batch duration. Dedicated transcription model requests carry supported options in `audioTranscriptionConfig`; prompt, translation, and timestamp requests use the multimodal model path.
+- Added speaker-turn formatting from Gemini `audioTranscription` parts and timestamp offset adjustment between WAV chunks.
+- OpenAI/Groq still use their compatible single-file endpoint. The CLI now reports Gemini-only options for those providers instead of silently ignoring them.
+- Updated the Rust README and dependency decisions. No new crate was needed; Go sources and GoReleaser remain unchanged.
+
+### Verification
+
+- `cargo fmt` completed.
+- `cargo test --locked --offline` passed (28 tests), including mocked Files API start/upload/delete requests, transcription option payload, speaker formatting, timestamp shifting, and WAV splitting/header checks. No real API key was used.
+- `cargo fmt --check` passed.
+- `cargo clippy --locked --offline --all-targets -- -D warnings` passed on the Windows host.
+- Hosted native Linux/macOS CI and a real credentialed Gemini request remain outstanding.
+
+### Limitations
+
+- Duration batching is currently implemented for PCM WAV only. Other supported formats are sent whole; large ones use the Files API. There is no Rust ffmpeg integration yet.
+- Timestamp and translation instructions use the multimodal model, matching the current Go request routing. The model may produce timestamps as text; Rust does not yet expose structured word timings.
+- The temporary-file delete is best effort so a cleanup failure does not discard a valid transcript. The remote file may remain until Google's retention period if cleanup itself fails.
+- Live microphone transcription, transcript review, and recording-to-Gemini flow remain future work. This checkpoint is file transcription, not real-time streaming.
+
+### Next step
+
+Run the native Rust CI matrix and validate one Gemini API request with the user's own API key. Continue parity on recording-to-transcription and structured timestamp results, then update GoReleaser only after the Rust release plan's explicit cutover gates are met.
