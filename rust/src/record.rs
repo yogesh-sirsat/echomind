@@ -95,7 +95,7 @@ fn run_event_loop(
                     return Err(io::Error::other("no microphone samples were captured").into());
                 }
                 capture.pause().map_err(io::Error::other)?;
-                if run_post_record_menu(terminal, elapsed)? {
+                if run_post_record_menu(terminal, elapsed, capture.dropped_chunks())? {
                     let path =
                         save_recording(config, samples, capture.sample_rate, capture.channels)?;
                     let history_result = config::add_to_history(
@@ -239,10 +239,11 @@ fn save_recording_at(
 fn run_post_record_menu(
     terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
     elapsed: Duration,
+    dropped_chunks: u64,
 ) -> Result<bool, Box<dyn Error>> {
     let mut selected = 0_usize;
     loop {
-        terminal.draw(|frame| render_post_record_menu(frame, elapsed, selected))?;
+        terminal.draw(|frame| render_post_record_menu(frame, elapsed, selected, dropped_chunks))?;
         if !event::poll(Duration::from_millis(100))? {
             continue;
         }
@@ -268,6 +269,12 @@ fn encode_wav(samples: &[f32], sample_rate: u32, channels: u16) -> io::Result<Ve
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "sample rate and channel count must be positive",
+        ));
+    }
+    if samples.len() % usize::from(channels) != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "sample count must contain complete audio frames",
         ));
     }
     let data_len = samples
@@ -344,6 +351,7 @@ mod tests {
     fn rejects_invalid_wav_format() {
         assert!(encode_wav(&[], 0, 1).is_err());
         assert!(encode_wav(&[], 44_100, 0).is_err());
+        assert!(encode_wav(&[0.1], 44_100, 2).is_err());
     }
 
     #[test]

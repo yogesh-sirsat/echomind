@@ -8,6 +8,14 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 
 const CALLBACK_QUEUE_CHUNKS: usize = 16;
 
+fn i16_to_f32(sample: i16) -> f32 {
+    (sample as f32 / i16::MAX as f32).clamp(-1.0, 1.0)
+}
+
+fn u16_to_f32(sample: u16) -> f32 {
+    (sample as f32 / u16::MAX as f32) * 2.0 - 1.0
+}
+
 pub struct AudioCapture {
     stream: Stream,
     chunks: Receiver<Vec<f32>>,
@@ -106,10 +114,8 @@ fn build_stream(
 
     let result = match format {
         SampleFormat::F32 => make_stream!(f32, |sample: f32| sample),
-        SampleFormat::I16 => make_stream!(i16, |sample: i16| sample as f32 / i16::MAX as f32),
-        SampleFormat::U16 => make_stream!(u16, |sample: u16| (sample as f32 / u16::MAX as f32)
-            * 2.0
-            - 1.0),
+        SampleFormat::I16 => make_stream!(i16, i16_to_f32),
+        SampleFormat::U16 => make_stream!(u16, u16_to_f32),
         other => {
             return Err(format!(
                 "microphone sample format {other:?} is not supported yet"
@@ -117,4 +123,19 @@ fn build_stream(
         }
     };
     result.map_err(|error| format!("could not open microphone: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{i16_to_f32, u16_to_f32};
+
+    #[test]
+    fn integer_audio_formats_map_to_normalized_float_range() {
+        assert_eq!(i16_to_f32(i16::MIN), -1.0);
+        assert_eq!(i16_to_f32(0), 0.0);
+        assert_eq!(i16_to_f32(i16::MAX), 1.0);
+        assert_eq!(u16_to_f32(0), -1.0);
+        assert!(u16_to_f32(u16::MAX / 2).abs() < 0.0001);
+        assert_eq!(u16_to_f32(u16::MAX), 1.0);
+    }
 }

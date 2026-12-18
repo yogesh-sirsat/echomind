@@ -29,7 +29,9 @@ cargo clippy --locked --all-targets -- -D warnings
 - Config/history JSON models, defaults and persistence helpers are covered by unit tests.
 - The `record` command connects CPAL default-microphone capture to a Ratatui screen.
 - `record` captures from the default microphone, supports pause/resume, cancel, and elapsed time. After stopping, choose **Save WAV** or **Discard**. Saved 16-bit PCM WAV files use collision-safe names, go to the configured directory, and are added to existing history JSON. MP3/FLAC selection and transcription choices are still pending.
+- If the callback queue dropped audio blocks, the post-record screen labels the save action as a partial WAV and shows the drop count so the user can choose whether to keep it.
 - Transcription, interactive configuration, history browsing, installation, and release packaging are not implemented yet. Those commands report that they are still migration scaffolds.
 
 Update this status as each migration checkpoint lands. See [`../MIGRATION_LOG.md`](../MIGRATION_LOG.md) for decisions, verification and the next task.
 The current dependency rationale and platform caveats are in [`DEPENDENCY_DECISIONS.md`](DEPENDENCY_DECISIONS.md).
+Physical microphone validation steps are in [`MANUAL_TESTING.md`](MANUAL_TESTING.md).

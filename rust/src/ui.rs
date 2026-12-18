@@ -36,7 +36,12 @@ pub fn render_recording_shell(frame: &mut Frame<'_>, status: &str) {
 }
 
 /// Draw the first post-record decision screen. Transcription is not offered until it is implemented.
-pub fn render_post_record_menu(frame: &mut Frame<'_>, elapsed: Duration, selected: usize) {
+pub fn render_post_record_menu(
+    frame: &mut Frame<'_>,
+    elapsed: Duration,
+    selected: usize,
+    dropped_chunks: u64,
+) {
     let area = frame.area();
     let content = Layout::default()
         .direction(Direction::Vertical)
@@ -57,6 +62,11 @@ pub fn render_post_record_menu(frame: &mut Frame<'_>, elapsed: Duration, selecte
             .block(Block::default().borders(Borders::ALL)),
         content[0],
     );
+    let save_label = if dropped_chunks > 0 {
+        format!("Save partial WAV ({dropped_chunks} audio blocks were dropped)")
+    } else {
+        "Save WAV".to_owned()
+    };
     let save_style = if selected == 0 {
         Style::default()
             .fg(Color::Green)
@@ -70,7 +80,7 @@ pub fn render_post_record_menu(frame: &mut Frame<'_>, elapsed: Duration, selecte
         Style::default()
     };
     frame.render_widget(
-        Paragraph::new("Save WAV")
+        Paragraph::new(save_label)
             .style(save_style)
             .block(Block::default().borders(Borders::ALL)),
         content[1],
@@ -121,7 +131,7 @@ mod tests {
         let backend = TestBackend::new(60, 12);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
-            .draw(|frame| render_post_record_menu(frame, Duration::from_secs(65), 0))
+            .draw(|frame| render_post_record_menu(frame, Duration::from_secs(65), 0, 0))
             .unwrap();
         let rendered = terminal
             .backend()
@@ -133,5 +143,22 @@ mod tests {
         assert!(rendered.contains("Save WAV"));
         assert!(rendered.contains("Discard recording"));
         assert!(!rendered.contains("Transcribe"));
+    }
+
+    #[test]
+    fn post_record_menu_warns_when_audio_blocks_were_dropped() {
+        let backend = TestBackend::new(70, 12);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| render_post_record_menu(frame, Duration::from_secs(10), 0, 3))
+            .unwrap();
+        let rendered = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(rendered.contains("3 audio blocks were dropped"));
     }
 }

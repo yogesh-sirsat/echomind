@@ -229,4 +229,39 @@ Manually validate microphone and WAV output on Windows, then run CI builds on Li
 
 ### Next checkpoint
 
-Inspect and test WAV persistence under disk/write errors, add a warning/decision for callback drops, and establish manual microphone validation instructions. Then verify Linux/macOS builds in CI with native audio dependencies before expanding format and transcription actions.
+Manually run the Windows microphone checklist and collect a Linux CI result with a native ALSA development environment. Then decide whether to tackle codec support or the headless transcription/provider layer next; avoid claiming the whole platform matrix from cross-checks alone.
+
+## Checkpoint 7 — Partial-capture warning and platform validation prep
+
+**Date:** 2026-12-18  
+**Branch:** `rust-rewrite`
+
+### Changes
+
+- The post-record menu now changes its save label to **Save partial WAV** and displays the number of dropped callback blocks when the bounded audio queue overflowed. Save/discard remains an explicit user decision.
+- Extracted integer sample conversion helpers, clamped signed 16-bit minimum to the normalized `[-1.0, 1.0]` range, and added boundary tests. This caught and fixed an actual `-1.0000305` conversion result.
+- WAV encoding now rejects incomplete channel frames.
+- Added `rust/MANUAL_TESTING.md` with Windows, Linux and macOS microphone, pause/resume, save/discard, history, permission, device-loss, and disk-error checks.
+- Added a test for the dropped-audio warning.
+
+### Verification
+
+- `cargo fmt --check` passed.
+- `cargo test --locked --offline` passed (16 tests).
+- `cargo clippy --locked --offline --all-targets -- -D warnings` passed.
+- Windows host build/tests pass.
+- Cross-target `cargo check --target x86_64-apple-darwin` passed after installing the Rust target. This validates compilation only; it does not test a Mac runtime or microphone.
+- Cross-target `cargo check --target x86_64-unknown-linux-gnu` was attempted and stopped in `alsa-sys`: pkg-config is not configured for a Linux sysroot in this Windows environment. The failure is an environment/cross-toolchain limitation; it is not a successful Linux build. Linux should be checked on a native runner with ALSA development files.
+
+### Current limitations and risks
+
+- Real microphone capture and saved WAV playback remain unverified on physical Windows/macOS/Linux devices.
+- The macOS check was x86_64 only. ARM64 macOS and real deployment minimum still need verification.
+- Linux requires a native CI runner/sysroot and ALSA development files.
+- On queue overflow, partial audio can still be saved by explicit choice; the content may have gaps.
+- WAV file sync and partial-file cleanup are implemented, but disk-full and permission behavior have not been induced in tests.
+- MP3/FLAC, the Go post-record transcribe/save-both options, and the transcript/provider workflow are not implemented.
+
+### Next checkpoint
+
+Complete the manual Windows recording checklist and add a native Linux CI build with ALSA development libraries. Then prioritize codec support or headless transcription based on which feature brings the Rust version closer to the Go parity checklist without expanding the release risk.
