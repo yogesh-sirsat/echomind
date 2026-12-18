@@ -2,6 +2,8 @@
 
 This directory contains the Rust rewrite in progress. The Go application at the repository root remains the production version and the behavior reference. The Rust program is not a replacement yet.
 
+The `Rust CI` workflow runs formatting, tests, and Clippy on native Linux, Windows, and macOS runners. It does not replace or modify the GoReleaser release workflow.
+
 ## Requirements
 
 - Rust toolchain `1.94.1`, selected by `rust-toolchain.toml`.

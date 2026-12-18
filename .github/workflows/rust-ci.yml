@@ -1,0 +1,57 @@
+name: Rust CI
+
+on:
+  push:
+    branches:
+      - rust-rewrite
+    paths:
+      - "rust/**"
+      - ".github/workflows/rust-ci.yml"
+      - "MIGRATION_LOG.md"
+  pull_request:
+    branches:
+      - main
+      - rust-rewrite
+    paths:
+      - "rust/**"
+      - ".github/workflows/rust-ci.yml"
+      - "MIGRATION_LOG.md"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-24.04
+          - windows-latest
+          - macos-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Linux audio build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes pkg-config libasound2-dev
+
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.94.1 --profile minimal --component rustfmt --component clippy
+
+      - name: Check formatting
+        working-directory: rust
+        run: cargo fmt --check
+
+      - name: Run tests
+        working-directory: rust
+        run: cargo test --locked
+
+      - name: Run Clippy
+        working-directory: rust
+        run: cargo clippy --locked --all-targets -- -D warnings
