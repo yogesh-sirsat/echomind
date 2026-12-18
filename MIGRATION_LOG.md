@@ -129,4 +129,38 @@ Evaluate and document audio/TUI crate choices across all target platforms, then 
 
 ### Next checkpoint
 
-Compare stable audio capture and terminal UI crate options against the project's Windows/Linux/macOS release matrix. Build tiny prototypes that compile for supported targets and validate microphone lifecycle/platform requirements before implementing full recording behavior.
+Build the first usable recording flow by connecting a Ratatui event loop to CPAL capture, then stop/pause/cancel and save raw capture as WAV. Keep MP3/FLAC encoding behind a separate format layer until its cross-platform requirements are verified.
+
+## Checkpoint 4 — Audio/TUI dependency evaluation and prototypes
+
+**Date:** 2026-12-18  
+**Branch:** `rust-rewrite`
+
+### Changes
+
+- Evaluated Ratatui, Crossterm and CPAL against the existing Rust 1.85 minimum and Windows/Linux/macOS support goals. Choices and caveats are in `rust/DEPENDENCY_DECISIONS.md` with upstream references.
+- Selected Ratatui 0.29.0 because 0.30 requires Rust 1.88; paired it with Crossterm 0.28.1 to align with Ratatui's backend dependency.
+- Added a Ratatui recording-screen renderer and an in-memory `TestBackend` test. This validates rendering without requiring a physical terminal.
+- Added a CPAL default-input capture adapter. It supports F32/I16/U16 inputs, pause/resume, a nonblocking sample receiver, and a bounded queue so the audio callback does not wait on UI work. Dropped callback blocks are counted.
+- Added these dependencies to `Cargo.toml` and locked resolved versions.
+- Updated `rust/README.md` to label audio/TUI code as prototypes and link to the dependency decision record.
+- Go sources and GoReleaser files remain unchanged.
+
+### Verification
+
+- Windows host target `x86_64-pc-windows-msvc` compiled the CPAL, Crossterm and Ratatui dependency graph and the application.
+- `cargo fmt --check` passed.
+- `cargo test --locked --offline` passed (9 tests, including Ratatui rendering and existing compatibility tests).
+- `cargo clippy --locked --offline --all-targets -- -D warnings` passed.
+
+### Current limitations and risks
+
+- Only the Windows MSVC target is installed here. Linux and macOS builds have not been verified; CPAL requires ALSA development files on Linux, and current CPAL CoreAudio documentation lists macOS 14.2 as the minimum.
+- Microphone capture has not been exercised against a real device. Queue drops, device selection/loss, and sample conversion need runtime validation.
+- The UI renderer and CPAL adapter are not connected to `record`. No audio is saved yet.
+- CPAL rejects formats other than F32/I16/U16. MP3/FLAC encoding and existing audio-file decoding are not implemented.
+- Do not claim the Go release matrix is supported based only on this Windows-host compile.
+
+### Next checkpoint
+
+Connect the renderer and capture adapter to the `record` command with an event loop. Implement start, pause/resume, stop, cancel, elapsed time and WAV output first, with tests for WAV encoding and sample conversion. Keep MP3/FLAC work and release claims separate until cross-platform checks pass.

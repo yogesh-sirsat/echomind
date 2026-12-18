@@ -27,6 +27,8 @@ cargo clippy --locked --all-targets -- -D warnings
 - `cargo run -- config` reads the existing `~/.echomind/config.json` format and prints preferences. It never prints the API key itself.
 - `cargo run -- history` reads and displays the existing `~/.echomind/history.json` format.
 - Config/history JSON models, defaults and persistence helpers are covered by unit tests.
+- A CPAL default-microphone capture adapter and Ratatui recording-screen renderer exist as prototypes; neither is connected to `record` yet.
 - Recording, transcription, interactive configuration, history browsing, installation, and release packaging are not implemented yet. Those commands report that they are still migration scaffolds.
 
 Update this status as each migration checkpoint lands. See [`../MIGRATION_LOG.md`](../MIGRATION_LOG.md) for decisions, verification and the next task.
+The current dependency rationale and platform caveats are in [`DEPENDENCY_DECISIONS.md`](DEPENDENCY_DECISIONS.md).

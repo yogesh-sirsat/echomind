@@ -7,7 +7,9 @@ use clap::{Args, Parser, Subcommand};
 /// Current Rust implementation version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub mod audio;
 pub mod config;
+pub mod ui;
 
 /// EchoMind command line interface.
 #[derive(Debug, Parser)]
