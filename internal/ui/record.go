@@ -506,7 +506,7 @@ func (m RecordModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyMsg:
 		switch msg.String() {
-		case "p", " ":
+		case "p":
 			if m.state == StateRecording {
 				m.isPaused = !m.isPaused
 				if m.recorder != nil {
@@ -817,11 +817,6 @@ func (m RecordModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.state = StateFinished
 		return m, nil
 
-	case spinner.TickMsg:
-		var cmd tea.Cmd
-		m.spinner, cmd = m.spinner.Update(msg)
-		return m, cmd
-
 	case tickMsg:
 		if m.state == StateStarting {
 			m.tickCount++
@@ -1130,7 +1125,14 @@ func (m RecordModel) saveTranscriptFile() (tea.Model, tea.Cmd) {
 
 func (m RecordModel) openTargetForFinished() string {
 	if m.audioSaved && m.transcriptSaved && m.transcriptPath != "" {
-		return filepath.Dir(m.transcriptPath)
+		path := strings.TrimRight(m.transcriptPath, `/\`)
+		if i := strings.LastIndexAny(path, `/\`); i >= 0 {
+			if i == 0 {
+				return path[:1]
+			}
+			return path[:i]
+		}
+		return "."
 	}
 	if m.transcriptSaved && m.transcriptPath != "" {
 		return m.transcriptPath
