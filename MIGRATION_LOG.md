@@ -157,3 +157,24 @@ Run the final Rust checks and native CI matrix, then validate recording, WAV pla
 ### Next step
 
 Continue parity with history file actions, clipboard and transcript AI actions, codec support, and release packaging. Keep the GoReleaser workflow intact until all release and platform gates are verified.
+
+## Checkpoint 14 - Remaining migration work inventory and handoff
+
+**Date:** 2026-12-19
+**Branch:** `rust-rewrite`
+
+### Changes
+
+- Added a current implementation status to `RUST_MIGRATION_PLAN.md`, separating shipped Rust slices from partial behavior and outstanding gates.
+- Listed the remaining product, API/provider, audio, platform, and release work. The inventory calls out that Rust recording currently transcribes after stop; it is not Gemini Live streaming.
+- Set the next checkpoint order: transcript copy and Gemini text actions; richer config/history actions; decide/prototype Live API streaming; recovery and codec/splitting; then native CI, manual hardware/API validation, and release rehearsal.
+- Go sources, GoReleaser, workflows, and application code were not changed in this documentation checkpoint.
+
+### Verification
+
+- Reviewed the status against the current Rust README and Checkpoint 13 code/log.
+- No tests were run because this checkpoint changes documentation only. The last code verification remains 36 tests plus formatting and Clippy on the Windows host.
+
+### Next checkpoint
+
+Start with transcript copy and Gemini summarize/polish/retry, then continue in the ordered checklist in `RUST_MIGRATION_PLAN.md`. Keep the Go release workflow unchanged.
