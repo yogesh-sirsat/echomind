@@ -1,10 +1,43 @@
 //! Terminal rendering prototypes built with Ratatui.
 
 use ratatui::Frame;
-use ratatui::layout::{Constraint, Direction, Layout};
+use ratatui::layout::{Alignment, Constraint, Direction, Layout};
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph};
 use std::time::Duration;
+
+const BRAND: Color = Color::Rgb(125, 86, 244);
+const MINT: Color = Color::Rgb(4, 181, 117);
+const AMBER: Color = Color::Rgb(239, 145, 15);
+const CORAL: Color = Color::Rgb(242, 93, 148);
+const MUTED: Color = Color::Rgb(139, 139, 156);
+const TEXT: Color = Color::Rgb(230, 230, 240);
+
+fn panel(title: &'static str, accent: Color) -> Block<'static> {
+    Block::default()
+        .title(Span::styled(
+            format!("  {title}  "),
+            Style::default().fg(accent).add_modifier(Modifier::BOLD),
+        ))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(accent))
+}
+
+fn header(title: &str, subtitle: &str) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(
+            " ◉ ",
+            Style::default().fg(BRAND).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            format!("ECHOMIND  /  {title}"),
+            Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(format!("     {subtitle}"), Style::default().fg(MUTED)),
+    ])
+}
 
 /// Draw the live recording screen.
 pub fn render_recording_shell(frame: &mut Frame<'_>, status: &str) {
@@ -17,20 +50,20 @@ pub fn render_recording_shell(frame: &mut Frame<'_>, status: &str) {
         ])
         .split(frame.area());
 
-    let title = Paragraph::new("EchoMind • Recording")
-        .style(
-            Style::default()
-                .fg(Color::Cyan)
-                .add_modifier(Modifier::BOLD),
-        )
-        .block(Block::default().borders(Borders::ALL));
+    let title = Paragraph::new(header("VOICE NOTES", "READY")).block(panel("SESSION", BRAND));
     frame.render_widget(title, areas[0]);
 
-    let body = Paragraph::new(status).block(Block::default().title("Status").borders(Borders::ALL));
+    let body = Paragraph::new(status)
+        .style(Style::default().fg(TEXT))
+        .wrap(ratatui::widgets::Wrap { trim: true })
+        .block(panel("STATUS", MINT));
     frame.render_widget(body, areas[1]);
 
     frame.render_widget(
-        Paragraph::new("Enter: stop  •  p/Space: pause  •  c: cancel"),
+        Paragraph::new("ENTER  stop     P / SPACE  pause     C / ESC  cancel")
+            .style(Style::default().fg(TEXT))
+            .alignment(Alignment::Center)
+            .block(panel("CONTROLS", MUTED)),
         areas[2],
     );
 }
@@ -46,23 +79,20 @@ pub fn render_live_recording(
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(3),
-            Constraint::Min(4),
-            Constraint::Length(5),
-            Constraint::Length(2),
+            Constraint::Min(5),
+            Constraint::Length(7),
+            Constraint::Length(3),
         ])
         .split(frame.area());
     frame.render_widget(
-        Paragraph::new("EchoMind • Recording")
-            .style(
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
-            )
-            .block(Block::default().borders(Borders::ALL)),
+        Paragraph::new(header("RECORDING", "● LIVE CAPTURE")).block(panel("ECHOMIND", BRAND)),
         areas[0],
     );
     frame.render_widget(
-        Paragraph::new(status).block(Block::default().title("Status").borders(Borders::ALL)),
+        Paragraph::new(status)
+            .style(Style::default().fg(TEXT))
+            .wrap(ratatui::widgets::Wrap { trim: true })
+            .block(panel("SESSION STATUS", MINT)),
         areas[1],
     );
     let waveform = waveform_view(
@@ -71,11 +101,17 @@ pub fn render_live_recording(
         orientation,
     );
     frame.render_widget(
-        Paragraph::new(waveform).block(Block::default().title("Waveform").borders(Borders::ALL)),
+        Paragraph::new(waveform)
+            .style(Style::default().fg(BRAND).add_modifier(Modifier::BOLD))
+            .alignment(Alignment::Center)
+            .block(panel("AUDIO WAVEFORM", BRAND)),
         areas[2],
     );
     frame.render_widget(
-        Paragraph::new("Enter: stop • p/Space: pause • c: cancel"),
+        Paragraph::new("ENTER  stop     P / SPACE  pause     C / ESC  cancel")
+            .style(Style::default().fg(TEXT))
+            .alignment(Alignment::Center)
+            .block(panel("SHORTCUTS", MUTED)),
         areas[3],
     );
 }
@@ -150,17 +186,15 @@ pub fn render_post_record_menu(
             Constraint::Length(3),
             Constraint::Length(3),
             Constraint::Length(3),
-            Constraint::Length(4),
+            Constraint::Length(5),
         ])
         .split(area);
     frame.render_widget(
-        Paragraph::new(format!("Recording captured — {}", format_duration(elapsed)))
-            .style(
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
-            )
-            .block(Block::default().borders(Borders::ALL)),
+        Paragraph::new(header(
+            "RECORDING CAPTURED",
+            &format!("{} recorded", format_duration(elapsed)),
+        ))
+        .block(panel("CHOOSE NEXT STEP", BRAND)),
         content[0],
     );
     let save_label = if dropped_chunks > 0 {
@@ -170,56 +204,56 @@ pub fn render_post_record_menu(
     };
     let save_style = if selected == 0 {
         Style::default()
-            .fg(Color::Green)
+            .fg(Color::Black)
+            .bg(MINT)
             .add_modifier(Modifier::BOLD)
     } else {
         Style::default()
     };
     let transcribe_style = if selected == 1 {
-        Style::default()
-            .fg(Color::Yellow)
-            .add_modifier(Modifier::BOLD)
+        Style::default().fg(AMBER).add_modifier(Modifier::BOLD)
     } else {
         Style::default()
     };
     let save_transcribe_style = if selected == 2 {
-        Style::default()
-            .fg(Color::Yellow)
-            .add_modifier(Modifier::BOLD)
+        Style::default().fg(BRAND).add_modifier(Modifier::BOLD)
     } else {
         Style::default()
     };
     let discard_style = if selected == 3 {
-        Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
+        Style::default().fg(CORAL).add_modifier(Modifier::BOLD)
     } else {
         Style::default()
     };
     frame.render_widget(
-        Paragraph::new(save_label)
+        Paragraph::new(format!("  ◉  {save_label}"))
             .style(save_style)
-            .block(Block::default().borders(Borders::ALL)),
+            .block(panel("VOICE NOTE", MINT)),
         content[1],
     );
     frame.render_widget(
-        Paragraph::new("Transcribe only")
+        Paragraph::new("  ◌  Transcribe only")
             .style(transcribe_style)
-            .block(Block::default().borders(Borders::ALL)),
+            .block(panel("TRANSCRIPT", AMBER)),
         content[2],
     );
     frame.render_widget(
-        Paragraph::new(format!("Save {format_label} & Transcribe"))
+        Paragraph::new(format!("  ◉  Save {format_label} & Transcribe"))
             .style(save_transcribe_style)
-            .block(Block::default().borders(Borders::ALL)),
+            .block(panel("BOTH", BRAND)),
         content[3],
     );
     frame.render_widget(
-        Paragraph::new("Discard recording")
+        Paragraph::new("  ×  Discard recording")
             .style(discard_style)
-            .block(Block::default().borders(Borders::ALL)),
+            .block(panel("DISCARD", CORAL)),
         content[4],
     );
     frame.render_widget(
-        Paragraph::new(format!("File: {}.{format} | Folder: {} | Quality: {}\nSave keeps audio without saving a transcript. If Live is enabled, audio is sent during recording.\nTurn Live off for voice-note-only use. Up/Down: select | Enter: confirm | f: format | q: quality | n: name | a: folder\ns: save | t: transcribe | b: both | d: discard", preview.file_name, preview.directory, preview.quality)),
+        Paragraph::new(format!("File: {}.{format}  •  Quality: {}  •  {}\nSave keeps audio without a transcript. Live sends audio during capture; turn it off for voice-note-only use.\n↑/↓ choose  Enter confirm  f format  q quality  n name  a folder  s save  t transcribe  b both  d discard", preview.file_name, preview.quality, preview.directory))
+            .style(Style::default().fg(TEXT))
+            .wrap(ratatui::widgets::Wrap { trim: true })
+            .block(panel("SAVE OPTIONS & HELP", MUTED)),
         content[5],
     );
 }
@@ -241,24 +275,15 @@ pub fn render_transcript_review(
         ])
         .split(frame.area());
     frame.render_widget(
-        Paragraph::new("Transcript review")
-            .style(
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
-            )
-            .block(Block::default().borders(Borders::ALL)),
+        Paragraph::new(header("TRANSCRIPT REVIEW", "EDIT  /  EXPORT")).block(panel("DRAFT", BRAND)),
         areas[0],
     );
     frame.render_widget(
         Paragraph::new(transcript)
+            .style(Style::default().fg(TEXT))
             .scroll((scroll, 0))
             .wrap(ratatui::widgets::Wrap { trim: true })
-            .block(
-                Block::default()
-                    .title("Generated transcript")
-                    .borders(Borders::ALL),
-            ),
+            .block(panel("TRANSCRIPT TEXT", MINT)),
         areas[1],
     );
     let choices = match selected {
@@ -267,7 +292,10 @@ pub fn render_transcript_review(
         _ => "TXT  Markdown  [Discard]",
     };
     frame.render_widget(
-        Paragraph::new(format!("{choices} | Enter: save | c: copy | u: summarize | p: polish | r: retry | o: restore | d: discard\n{}", status)),
+        Paragraph::new(format!("{choices}  •  Enter save  c copy  u summarize  p polish  r retry  o restore  d discard\n{status}"))
+            .style(Style::default().fg(TEXT))
+            .wrap(ratatui::widgets::Wrap { trim: true })
+            .block(panel("ACTIONS", MUTED)),
         areas[2],
     );
 }
@@ -292,43 +320,49 @@ pub fn render_history_browser(
         .constraints([Constraint::Percentage(40), Constraint::Percentage(60)])
         .split(areas[1]);
     frame.render_widget(
-        Paragraph::new("EchoMind history")
-            .style(
-                Style::default()
-                    .fg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
-            )
-            .block(Block::default().borders(Borders::ALL)),
+        Paragraph::new(header("LIBRARY", "RECORDINGS & TRANSCRIPTS"))
+            .block(panel("ECHOMIND HISTORY", BRAND)),
         areas[0],
     );
-    let list = if entries.is_empty() {
-        "No recordings found in history.".to_owned()
+    let items = if entries.is_empty() {
+        vec![ListItem::new("No recordings found in history.").style(Style::default().fg(MUTED))]
     } else {
         entries
             .iter()
-            .enumerate()
-            .map(|(index, entry)| {
-                let marker = if index == selected { ">" } else { " " };
-                format!(
-                    "{marker} [{}] {}",
-                    entry.r#type.as_deref().unwrap_or("audio"),
-                    entry.file_name
-                )
+            .map(|entry| {
+                let kind = entry
+                    .r#type
+                    .as_deref()
+                    .unwrap_or("audio")
+                    .to_ascii_uppercase();
+                let icon = if kind == "TRANSCRIPT" { "▤" } else { "◉" };
+                ListItem::new(Line::from(vec![
+                    Span::styled(format!("{icon}  "), Style::default().fg(BRAND)),
+                    Span::styled(format!("{kind:<10}"), Style::default().fg(MUTED)),
+                    Span::styled(entry.file_name.clone(), Style::default().fg(TEXT)),
+                ]))
             })
             .collect::<Vec<_>>()
-            .join("\n")
     };
-    frame.render_widget(
-        Paragraph::new(list)
-            .scroll((selected.saturating_sub(5) as u16, 0))
-            .block(Block::default().title("Files").borders(Borders::ALL)),
-        columns[0],
-    );
+    let mut list_state = ListState::default();
+    if !entries.is_empty() {
+        list_state.select(Some(selected.min(entries.len() - 1)));
+    }
+    let list = List::new(items)
+        .block(panel("YOUR FILES", BRAND))
+        .highlight_symbol("› ")
+        .highlight_style(
+            Style::default()
+                .fg(Color::White)
+                .bg(Color::Rgb(45, 36, 76))
+                .add_modifier(Modifier::BOLD),
+        );
+    frame.render_stateful_widget(list, columns[0], &mut list_state);
     let detail = entries
         .get(selected)
         .map(|entry| {
             format!(
-                "Name: {}\nType: {}\nFormat: {}\nSaved: {}\nPath: {}\nTranscript: {}",
+                "{}\n\nTYPE\n{}\n\nFORMAT\n{}\n\nSAVED\n{}\n\nLOCATION\n{}\n\nLINKED TRANSCRIPT\n{}",
                 entry.file_name,
                 entry.r#type.as_deref().unwrap_or("audio"),
                 entry.format,
@@ -340,14 +374,17 @@ pub fn render_history_browser(
         .unwrap_or_else(|| "Select a history entry to inspect its details.".into());
     frame.render_widget(
         Paragraph::new(detail)
+            .style(Style::default().fg(TEXT))
             .wrap(ratatui::widgets::Wrap { trim: true })
-            .block(Block::default().title("Details").borders(Borders::ALL)),
+            .block(panel("SELECTED FILE", MINT)),
         columns[1],
     );
     frame.render_widget(
         Paragraph::new(format!(
-            "Up/Down: select | Enter/o: open file | t: open transcript | q/Esc: close\n{status}"
-        )),
+            "↑/↓ navigate  Enter open  t transcript  q close   {status}"
+        ))
+        .style(Style::default().fg(TEXT))
+        .block(panel("SHORTCUTS", MUTED)),
         areas[2],
     );
 }
@@ -397,25 +434,71 @@ pub fn render_config_editor(
         ),
         format!("Batch duration: {batch} minutes"),
     ];
-    let mut lines = vec!["EchoMind configuration".to_owned(), String::new()];
-    lines.extend(
-        values
-            .iter()
-            .enumerate()
-            .map(|(index, value)| format!("{} {value}", if index == selected { ">" } else { " " })),
-    );
-    lines.extend([
-        String::new(),
-        String::new(),
-        status.to_owned(),
-        "Up/Down: field | Left/Right: cycle | type/Backspace: edit text | Delete: clear | Enter: toggle | s: save | q: exit".into(),
-    ]);
-    let area = frame.area();
+    let areas = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(3),
+            Constraint::Min(8),
+            Constraint::Length(3),
+        ])
+        .split(frame.area());
+    let columns = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Percentage(58), Constraint::Percentage(42)])
+        .split(areas[1]);
     frame.render_widget(
-        Paragraph::new(lines.join("\n"))
+        Paragraph::new(header("SETTINGS", "PERSONALIZE YOUR WORKFLOW"))
+            .block(panel("ECHOMIND CONFIGURATION", BRAND)),
+        areas[0],
+    );
+    let items = values
+        .iter()
+        .map(|value| {
+            let (label, current) = value.split_once(": ").unwrap_or((value, ""));
+            ListItem::new(vec![
+                Line::from(Span::styled(label.to_owned(), Style::default().fg(MUTED))),
+                Line::from(Span::styled(
+                    current.to_owned(),
+                    Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+                )),
+            ])
+        })
+        .collect::<Vec<_>>();
+    let mut state = ListState::default();
+    state.select(Some(selected.min(values.len() - 1)));
+    frame.render_stateful_widget(
+        List::new(items)
+            .block(panel("PREFERENCES", BRAND))
+            .highlight_symbol("› ")
+            .highlight_style(
+                Style::default()
+                    .bg(Color::Rgb(45, 36, 76))
+                    .add_modifier(Modifier::BOLD),
+            ),
+        columns[0],
+        &mut state,
+    );
+    let selected_value = values
+        .get(selected)
+        .map(String::as_str)
+        .unwrap_or("Choose a preference from the list.");
+    let detail = format!(
+        "{}\n\nUse the arrow keys to move through settings. Edit text values directly, cycle choices with Left/Right, and press Enter to toggle switches.\n\nGemini Live is optional. Turn it off to record voice notes without streaming audio to an API.\n\n{status}",
+        selected_value
+    );
+    frame.render_widget(
+        Paragraph::new(detail)
+            .style(Style::default().fg(TEXT))
             .wrap(ratatui::widgets::Wrap { trim: true })
-            .block(Block::default().title("Settings").borders(Borders::ALL)),
-        area,
+            .block(panel("SELECTED SETTING", MINT)),
+        columns[1],
+    );
+    frame.render_widget(
+        Paragraph::new("↑/↓ move   ←/→ change   type edit   Backspace/Delete clear   Enter toggle   S save   Q exit")
+            .style(Style::default().fg(TEXT))
+            .alignment(Alignment::Center)
+            .block(panel("KEYBOARD", MUTED)),
+        areas[2],
     );
 }
 

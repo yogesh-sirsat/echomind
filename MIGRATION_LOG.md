@@ -312,3 +312,33 @@ Suggested commit message: `feat(rust): add opt-in Gemini Live transcription`
 Add safe cancellation for provider requests and Gemini text actions, then perform credentialed and device validation where available. Continue with ffmpeg and native platform/release gates before deciding whether Rust is ready to replace the Go CLI.
 
 Suggested commit message: `feat(rust): clarify voice note and transcription flows`
+
+## Checkpoint 19 - Rust terminal UI visual refresh
+
+**Date:** 2026-12-19
+**Branch:** `rust-rewrite`
+
+### Changes
+
+- Replaced plain default Ratatui borders with a consistent EchoMind palette inspired by the Go UI: purple brand accents, mint success, amber attention, coral discard/error, and muted helper text.
+- Added rounded, titled panels and clearer hierarchy to capture, waveform, keyboard shortcuts, post-record choices, transcript review, history, and configuration screens.
+- Replaced text-only history/config selection with highlighted Ratatui lists and added a selected-item detail pane for both screens.
+- Kept the existing keys, post-record actions, configuration fields, and secret-hiding behavior intact. The Go terminal UI is unchanged.
+
+### Verification
+
+- `cargo fmt --check` passed.
+- `cargo check --locked --offline` passed.
+- `cargo clippy --locked --offline --all-targets -- -D warnings` passed; test targets compiled but tests were not executed.
+- No interactive terminal screenshot or resize test was run in this session.
+
+### Limitations
+
+- Ratatui colors depend on terminal support; the layout uses clipping and wrapping but has not been visually checked in small terminal windows or Windows Terminal/PowerShell variants.
+- This is a visual hierarchy pass, not a complete feature redesign. Motion, mouse interaction, and theme preferences are not implemented.
+
+### Next checkpoint
+
+Run the Rust UI interactively at common terminal sizes and adjust any clipping or readability issues. Then continue with request cancellation and the remaining API, audio-device, platform, and release validation gates.
+
+Suggested commit message: `style(rust): refresh terminal UI screens`
