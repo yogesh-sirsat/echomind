@@ -133,13 +133,14 @@ pub fn render_transcript_review(
     transcript: &str,
     selected: usize,
     scroll: u16,
+    status: &str,
 ) {
     let areas = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(3),
             Constraint::Min(3),
-            Constraint::Length(2),
+            Constraint::Length(3),
         ])
         .split(frame.area());
     frame.render_widget(
@@ -169,9 +170,7 @@ pub fn render_transcript_review(
         _ => "TXT  Markdown  [Discard]",
     };
     frame.render_widget(
-        Paragraph::new(format!(
-            "{choices} | Left/Right: select | Enter: confirm | t/m/d: action"
-        )),
+        Paragraph::new(format!("{choices} | Enter: save | c: copy | u: summarize | p: polish | r: retry | o: restore | d: discard\n{}", status)),
         areas[2],
     );
 }
@@ -388,7 +387,7 @@ mod tests {
         let backend = TestBackend::new(70, 14);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
-            .draw(|frame| render_transcript_review(frame, "hello transcript", 0, 0))
+            .draw(|frame| render_transcript_review(frame, "hello transcript", 0, 0, ""))
             .unwrap();
         let rendered = terminal
             .backend()

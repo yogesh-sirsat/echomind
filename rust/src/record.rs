@@ -1,4 +1,5 @@
 use crate::audio::AudioCapture;
+use crate::clipboard;
 use crate::config::{self, Config};
 use crate::transcribe;
 use crate::ui::{render_post_record_menu, render_recording_shell, render_transcript_review};
@@ -126,11 +127,11 @@ fn run_event_loop(
                         .or_else(|| temporary_audio.as_ref().map(|temp| temp.path.as_path()))
                         .ok_or("no audio source available for transcription")?;
                     transcribe_with_progress(terminal, config, source).and_then(|text| {
-                        match run_transcript_review(terminal, &text)? {
-                            Some(format) => save_transcript_for_recording(
+                        match run_transcript_review(terminal, &text, config, Some(source))? {
+                            Some((format, reviewed)) => save_transcript_for_recording(
                                 audio_path.as_deref(),
                                 config,
-                                &text,
+                                &reviewed,
                                 format,
                             )
                             .map(Some)
@@ -364,11 +365,17 @@ fn run_post_record_menu(
 fn run_transcript_review(
     terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
     transcript: &str,
-) -> Result<Option<&'static str>, Box<dyn Error>> {
+    config: &Config,
+    audio_path: Option<&std::path::Path>,
+) -> Result<Option<(&'static str, String)>, Box<dyn Error>> {
+    let original = transcript.to_owned();
+    let mut working = original.clone();
     let mut selected = 0_usize;
     let mut scroll = 0_u16;
+    let mut status = String::new();
     loop {
-        terminal.draw(|frame| render_transcript_review(frame, transcript, selected, scroll))?;
+        terminal
+            .draw(|frame| render_transcript_review(frame, &working, selected, scroll, &status))?;
         if !event::poll(Duration::from_millis(100))? {
             continue;
         }
@@ -383,13 +390,52 @@ fn run_transcript_review(
             KeyCode::Down | KeyCode::Char('j') => scroll = scroll.saturating_add(1),
             KeyCode::Left => selected = (selected + 2) % 3,
             KeyCode::Right => selected = (selected + 1) % 3,
-            KeyCode::Char('t') => return Ok(Some("txt")),
-            KeyCode::Char('m') => return Ok(Some("md")),
+            KeyCode::Char('t') => return Ok(Some(("txt", working))),
+            KeyCode::Char('m') => return Ok(Some(("md", working))),
             KeyCode::Char('d') | KeyCode::Esc | KeyCode::Char('q') => return Ok(None),
+            KeyCode::Char('c') => {
+                status = match clipboard::copy_text(&working) {
+                    Ok(()) => "Copied transcript to clipboard".into(),
+                    Err(error) => error,
+                }
+            }
+            KeyCode::Char('o') => {
+                working.clone_from(&original);
+                status = "Restored original transcript".into();
+                scroll = 0;
+            }
+            KeyCode::Char('u') | KeyCode::Char('p') => {
+                let action = if key.code == KeyCode::Char('u') {
+                    "summarize"
+                } else {
+                    "polish"
+                };
+                match process_text_with_progress(terminal, config, action, &working) {
+                    Ok(text) => {
+                        working = text;
+                        status = format!("Gemini {action} complete");
+                        scroll = 0;
+                    }
+                    Err(error) => status = format!("Gemini {action} failed: {error}"),
+                }
+            }
+            KeyCode::Char('r') => match audio_path {
+                Some(path) => match transcribe_with_progress(terminal, config, path) {
+                    Ok(text) => {
+                        working = text;
+                        status = "Transcript refreshed from source audio".into();
+                        scroll = 0;
+                    }
+                    Err(error) => status = format!("Retry failed: {error}"),
+                },
+                None => {
+                    status = "Retry is unavailable because the source audio was not saved".into()
+                }
+            },
             KeyCode::Enter => {
                 return Ok(match selected {
-                    0 => Some("txt"),
-                    1 => Some("md"),
+                    0 => Some(("txt", working)),
+                    1 => Some(("md", working)),
                     _ => None,
                 });
             }
@@ -406,10 +452,12 @@ pub fn review_transcript_and_save(
 ) -> Result<Option<PathBuf>, Box<dyn Error>> {
     let mut terminal = ratatui::init();
     let result = (|| -> Result<Option<PathBuf>, Box<dyn Error>> {
-        let Some(format) = run_transcript_review(&mut terminal, transcript)? else {
+        let Some((format, reviewed)) =
+            run_transcript_review(&mut terminal, transcript, config, audio_path)?
+        else {
             return Ok(None);
         };
-        let path = save_transcript_for_recording(audio_path, config, transcript, format)?;
+        let path = save_transcript_for_recording(audio_path, config, &reviewed, format)?;
         config::add_to_history(
             &config::history_file()?,
             config::HistoryEntry {
@@ -462,6 +510,43 @@ fn transcribe_with_progress(
         }
     };
     worker.join().map_err(|_| "transcription worker panicked")?;
+    result.map_err(|error| io::Error::other(error).into())
+}
+
+fn process_text_with_progress(
+    terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
+    config: &Config,
+    action: &str,
+    transcript: &str,
+) -> Result<String, Box<dyn Error>> {
+    let config = config.clone();
+    let action = action.to_owned();
+    let worker_action = action.clone();
+    let transcript = transcript.to_owned();
+    let (sender, receiver) = mpsc::channel::<Result<String, String>>();
+    let worker = std::thread::spawn(move || {
+        let result = transcribe::process_transcript(&config, &worker_action, &transcript)
+            .map_err(|error| error.to_string());
+        let _ = sender.send(result);
+    });
+    let spinner = ["|", "/", "-", "\\"];
+    let mut index = 0;
+    let result = loop {
+        let status = format!(
+            "{} Gemini {action} in progress...",
+            spinner[index % spinner.len()]
+        );
+        terminal.draw(|frame| render_recording_shell(frame, &status))?;
+        index += 1;
+        match receiver.recv_timeout(Duration::from_millis(120)) {
+            Ok(result) => break result,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                break Err("Gemini text worker stopped unexpectedly".into());
+            }
+        }
+    };
+    worker.join().map_err(|_| "Gemini text worker panicked")?;
     result.map_err(|error| io::Error::other(error).into())
 }
 

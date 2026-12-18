@@ -284,6 +284,65 @@ impl GeminiTranscriber {
         )
     }
 
+    fn process_text(&self, action: &str, transcript: &str) -> Result<String, Box<dyn Error>> {
+        if !self.model.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '-' | '.' | '_')
+        }) {
+            return Err("Gemini model name contains unsupported path characters".into());
+        }
+        let (instruction, model) = match action {
+            "summarize" => (
+                "Summarize this transcript. Keep the summary concise, include key points and action items when present, and do not add facts that are not in the transcript.",
+                self.model.as_str(),
+            ),
+            "polish" => (
+                "Clean up punctuation, capitalization, paragraph breaks, and obvious speech-recognition artifacts. Preserve the original meaning, speaker labels, and timestamps. Return only the revised transcript.",
+                self.model.as_str(),
+            ),
+            _ => return Err(format!("unsupported transcript action: {action}").into()),
+        };
+        let model = if model.to_ascii_lowercase().contains("transcribe") {
+            GEMINI_MULTIMODAL_MODEL
+        } else {
+            model
+        };
+        let url = format!("{}/v1beta/models/{model}:generateContent", self.base_url);
+        let response = self.client.post(url)
+            .header("x-goog-api-key", &self.api_key)
+            .json(&serde_json::json!({"contents":[{"parts":[{"text":format!("{instruction}\n\nTranscript:\n{transcript}")}]}]}))
+            .send()?;
+        let status = response.status();
+        let payload = response.text()?;
+        let parsed: GeminiResponse = serde_json::from_str(&payload)
+            .map_err(|error| format!("Gemini returned invalid JSON (HTTP {status}): {error}"))?;
+        if let Some(error) = parsed.error {
+            return Err(format!(
+                "Gemini API error ({} {}): {}",
+                error.code, error.status, error.message
+            )
+            .into());
+        }
+        if !status.is_success() {
+            return Err(format!("Gemini API HTTP {status}: {}", payload.trim()).into());
+        }
+        let text = parsed
+            .candidates
+            .first()
+            .map(|candidate| {
+                candidate
+                    .content
+                    .parts
+                    .iter()
+                    .map(|part| part.text.as_str())
+                    .collect::<String>()
+            })
+            .unwrap_or_default();
+        if text.trim().is_empty() {
+            return Err("Gemini returned empty text".into());
+        }
+        Ok(text.trim().to_owned())
+    }
+
     pub fn transcribe_file_with_options(
         &self,
         path: &Path,
@@ -610,6 +669,18 @@ pub fn transcribe_file_with_options(
             "unsupported AI provider {provider:?} (supported: gemini, openai, groq)"
         )
         .into()),
+    }
+}
+
+/// Ask Gemini to summarize or polish a transcript using the configured API key and model.
+pub fn process_transcript(
+    config: &Config,
+    action: &str,
+    transcript: &str,
+) -> Result<String, Box<dyn Error>> {
+    match config.ai_provider.trim().to_ascii_lowercase().as_str() {
+        "gemini" | "google" | "" => GeminiTranscriber::from_config(config)?.process_text(action, transcript),
+        provider => Err(format!("transcript {action} is currently supported with Gemini only (configured provider: {provider})").into()),
     }
 }
 
@@ -1138,6 +1209,28 @@ mod tests {
         );
         assert!(request.contains("audioTranscriptionConfig"));
         assert!(request.contains("audio/wav"));
+    }
+
+    #[test]
+    fn gemini_summarize_uses_text_generation_and_preserves_api_key_header() {
+        let (base, server) = mock_transcription_server(
+            "200 OK",
+            r#"{"candidates":[{"content":{"parts":[{"text":"Key points: launch Friday."}]},"finishReason":"STOP"}]}"#,
+        );
+        let client = GeminiTranscriber::new("gemini-2.5-flash", &base, "gemini-test-key").unwrap();
+        let result = client
+            .process_text("summarize", "We will launch Friday.")
+            .unwrap();
+        let request = server.join().unwrap();
+        assert_eq!(result, "Key points: launch Friday.");
+        assert!(request.starts_with("POST /v1/v1beta/models/gemini-2.5-flash:generateContent "));
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("x-goog-api-key: gemini-test-key")
+        );
+        assert!(request.contains("Summarize this transcript"));
+        assert!(request.contains("We will launch Friday."));
     }
 
     #[test]

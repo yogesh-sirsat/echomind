@@ -8,6 +8,7 @@ use clap::{Args, Parser, Subcommand};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub mod audio;
+pub mod clipboard;
 pub mod config;
 pub mod record;
 pub mod transcribe;

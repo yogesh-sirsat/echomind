@@ -156,7 +156,38 @@ Run the final Rust checks and native CI matrix, then validate recording, WAV pla
 
 ### Next step
 
-Continue parity with history file actions, clipboard and transcript AI actions, codec support, and release packaging. Keep the GoReleaser workflow intact until all release and platform gates are verified.
+Continue parity with history file actions, codec support, and release packaging. Keep the GoReleaser workflow intact until all release and platform gates are verified.
+
+## Checkpoint 15 - Transcript review actions
+
+**Date:** 2026-12-19
+**Branch:** `rust-rewrite`
+
+### Changes
+
+- Added cross-platform clipboard copying through PowerShell, `pbcopy`, `wl-copy`, `xclip`, or `xsel`, passing transcript bytes over stdin rather than interpolating transcript content into a shell command.
+- Expanded transcript review into a draft workflow. `c` copies, `u` summarizes with Gemini, `p` polishes with Gemini, `r` retries transcription from source audio, and `o` restores the initially generated transcript. Saving TXT or Markdown writes the current draft; discarding leaves it unsaved.
+- Retry reports when source audio is unavailable, as happens when a recording was not saved before transcription. A temporary recording remains available for retry through the review flow and is removed when the flow ends.
+- Added Gemini text generation using the configured API key and model, with the existing transcription-only model redirected to the multimodal model for text actions. Other providers receive a clear unsupported-action error.
+- Added a local mocked HTTP test for Gemini summarize request path, prompt, response, and API key header. No credentialed request was made.
+- Updated the transcript review renderer and README. The Go implementation and GoReleaser workflow are unchanged.
+
+### Verification
+
+- `cargo fmt --check` passed.
+- `cargo test --locked --offline` passed (37 tests).
+- `cargo clippy --locked --offline --all-targets -- -D warnings` passed on the Windows host.
+- `git diff --check` passed.
+
+### Limitations
+
+- Clipboard behavior was implemented for common platform utilities but not manually exercised on macOS/Linux in this Windows environment.
+- Gemini summarize/polish were validated with a mock server only; no API credentials or billing access were tested.
+- Retry, summarize, and polish cannot be interrupted while the request is running. Gemini streaming output is not implemented.
+
+### Next checkpoint
+
+Continue with the remaining config fields and history open-file actions. Then decide whether true Gemini Live streaming is required, proceed with recovery/codecs, and keep native OS/release validation before any Rust release ownership changes.
 
 ## Checkpoint 14 - Remaining migration work inventory and handoff
 

@@ -172,7 +172,7 @@ Use this checklist in migration pull requests and do not declare parity based on
 
 The migration is complete when all checklist items pass; existing Go config and history work without data loss; supported platform artifacts install and run on clean machines; provider and headless workflows behave as documented; Go and Rust release triggers cannot overlap; a tagged Rust release has been rehearsed and published; and the Go baseline remains recoverable from its tag and Git history.
 
-## Current migration status (Checkpoint 13)
+## Current migration status (Checkpoint 15)
 
 The Go application remains the production version. Rust has useful, tested Windows-host slices, but this is not a release-ready replacement. The status below distinguishes implemented paths from partial parity so later sessions do not mistake a working command for a finished feature.
 
@@ -182,15 +182,15 @@ The Go application remains the production version. Rust has useful, tested Windo
 - CPAL microphone capture with pause/resume, stop/cancel, elapsed time, partial-capture warning, and collision-safe WAV saving.
 - Gemini single-file transcription using the configured API key, inline audio, Files API uploads above 14 MiB, temporary remote-file cleanup, PCM WAV duration batching, and supported transcription options.
 - OpenAI/Groq compatible single-file transcription, headless `--plain`/`--out`, post-record save/transcribe choices, TXT/Markdown transcript review, and linked history entries.
-- Interactive history listing, a limited common-preferences config editor, and a local executable/`em` installer that leaves PATH changes to the user.
-- Mocked provider tests, config/history fixtures, TUI rendering tests, and a Windows-native Rust test/Clippy pass.
+- Interactive history listing, a limited common-preferences config editor, a local executable/`em` installer that leaves PATH changes to the user, and transcript review with copy, Gemini summarize/polish, retry, and restore actions.
+- Mocked provider and Gemini text-generation tests, config/history fixtures, TUI rendering tests, and Windows-native Rust test/Clippy passes.
 
 ### Remaining work for the next checkpoints
 
 #### Product behavior
 
 - [ ] Decide and implement real-time Gemini Live API transcription if “live” means streaming speech while recording. Current Rust waits until recording stops, then makes a Gemini API request.
-- [ ] Add transcript copy, retry, summarize, polish, restore-original, and re-transcribe actions.
+- [x] Add transcript copy, retry, summarize, polish, and restore-original actions. (Checkpoint 15; platform clipboard and real Gemini requests still need manual validation.)
 - [ ] Make the recording transcription task cancellable and show batch progress; it currently shows a spinner while a blocking request runs.
 - [ ] Complete config editing for output directory/format/quality, waveform orientation, translation language, custom vocabulary, model, and API-key entry without ever rendering a secret.
 - [ ] Add history actions to open linked files and handle entries, with clear behavior when a referenced file was moved or deleted.
@@ -215,8 +215,7 @@ The Go application remains the production version. Rust has useful, tested Windo
 
 ### Next checkpoint order
 
-1. Implement transcript copy and Gemini summarize/polish/retry actions, with mock HTTP coverage.
-2. Complete the config editor's remaining user-editable fields and history open-file actions.
-3. Decide whether Gemini Live streaming is required, then prototype it as a separate audio/API path so post-record transcription remains available.
-4. Implement recovery and audio codec/splitting behavior, documenting external tools and platform requirements.
-5. Run hosted OS CI and manual/device/API checks; only after those pass, start the Rust release rehearsal.
+1. Complete the config editor's remaining user-editable fields and history open-file actions.
+2. Decide whether Gemini Live streaming is required, then prototype it as a separate audio/API path so post-record transcription remains available.
+3. Implement recovery and audio codec/splitting behavior, documenting external tools and platform requirements.
+4. Run hosted OS CI and manual/device/API checks; only after those pass, start the Rust release rehearsal.
