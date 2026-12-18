@@ -172,7 +172,7 @@ Use this checklist in migration pull requests and do not declare parity based on
 
 The migration is complete when all checklist items pass; existing Go config and history work without data loss; supported platform artifacts install and run on clean machines; provider and headless workflows behave as documented; Go and Rust release triggers cannot overlap; a tagged Rust release has been rehearsed and published; and the Go baseline remains recoverable from its tag and Git history.
 
-## Current migration status (Checkpoint 15)
+## Current migration status (Checkpoint 16)
 
 The Go application remains the production version. Rust has useful, tested Windows-host slices, but this is not a release-ready replacement. The status below distinguishes implemented paths from partial parity so later sessions do not mistake a working command for a finished feature.
 
@@ -182,7 +182,8 @@ The Go application remains the production version. Rust has useful, tested Windo
 - CPAL microphone capture with pause/resume, stop/cancel, elapsed time, partial-capture warning, and collision-safe WAV saving.
 - Gemini single-file transcription using the configured API key, inline audio, Files API uploads above 14 MiB, temporary remote-file cleanup, PCM WAV duration batching, and supported transcription options.
 - OpenAI/Groq compatible single-file transcription, headless `--plain`/`--out`, post-record save/transcribe choices, TXT/Markdown transcript review, and linked history entries.
-- Interactive history listing, a limited common-preferences config editor, a local executable/`em` installer that leaves PATH changes to the user, and transcript review with copy, Gemini summarize/polish, retry, and restore actions.
+- Interactive history with open-file actions, a complete Go-config field editor, a local executable/`em` installer that leaves PATH changes to the user, transcript review with copy/Gemini summarize/polish/retry/restore, and per-recording folder/name/format/quality choices.
+- WAV export plus optional `ffmpeg` MP3/FLAC recording export, configured horizontal/vertical live waveform, optional non-WAV duration splitting, and interrupted-recording recovery compatible with legacy Go `recovery.bin` input.
 - Mocked provider and Gemini text-generation tests, config/history fixtures, TUI rendering tests, and Windows-native Rust test/Clippy passes.
 
 ### Remaining work for the next checkpoints
@@ -191,15 +192,15 @@ The Go application remains the production version. Rust has useful, tested Windo
 
 - [ ] Decide and implement real-time Gemini Live API transcription if “live” means streaming speech while recording. Current Rust waits until recording stops, then makes a Gemini API request.
 - [x] Add transcript copy, retry, summarize, polish, and restore-original actions. (Checkpoint 15; platform clipboard and real Gemini requests still need manual validation.)
-- [ ] Make the recording transcription task cancellable and show batch progress; it currently shows a spinner while a blocking request runs.
-- [ ] Complete config editing for output directory/format/quality, waveform orientation, translation language, custom vocabulary, model, and API-key entry without ever rendering a secret.
-- [ ] Add history actions to open linked files and handle entries, with clear behavior when a referenced file was moved or deleted.
-- [ ] Implement recovery after interruption and validate cleanup on cancel/device loss.
+- [ ] Make recording transcription and Gemini text actions cancellable and show batch progress; they currently show a spinner while a blocking request runs.
+- [x] Complete config editing for output directory/format/quality, waveform orientation, translation language, custom vocabulary, model, and API-key entry without ever rendering a secret. (Checkpoint 16.)
+- [x] Add history actions to open linked files and report when a referenced file was moved or deleted. (Checkpoint 16.)
+- [x] Implement recovery after interruption and cleanup on user cancel. Validate recovery and cleanup on target hardware. (Checkpoint 16.)
 
 #### Audio and provider parity
 
-- [ ] Add MP3/FLAC recording export and configurable quality, or document a supported external codec dependency and fail clearly when it is missing.
-- [ ] Add MP3/FLAC/M4A/OGG duration splitting when `ffmpeg` is available; current duration batching splits PCM WAV, while other inputs are sent whole.
+- [x] Add MP3/FLAC recording export and configurable quality through optional `ffmpeg`, with a clear error when it is missing. (Checkpoint 16.)
+- [x] Add MP3/FLAC/M4A/OGG duration splitting when `ffmpeg` is available, falling back to a whole-file request. (Checkpoint 16; the ffmpeg path still needs a machine with ffmpeg for manual validation.)
 - [ ] Add structured word-level timestamp parsing/offsets where the Gemini API returns them; current timestamp/prompt path asks the multimodal model for text-formatted timestamps.
 - [ ] Reconcile OpenAI/Groq options with Go behavior; those adapters currently support single-file compatible transcription, not the full Gemini option set.
 - [ ] Add tests for recording-to-transcription request flow, transcription failures, history linking, and batch progress/error behavior.
@@ -215,7 +216,11 @@ The Go application remains the production version. Rust has useful, tested Windo
 
 ### Next checkpoint order
 
-1. Complete the config editor's remaining user-editable fields and history open-file actions.
-2. Decide whether Gemini Live streaming is required, then prototype it as a separate audio/API path so post-record transcription remains available.
-3. Implement recovery and audio codec/splitting behavior, documenting external tools and platform requirements.
-4. Run hosted OS CI and manual/device/API checks; only after those pass, start the Rust release rehearsal.
+1. Prototype real-time Gemini Live transcription as a separate WebSocket and audio capture path. The official raw WebSocket guide requires streaming 16 kHz little-endian PCM, JSON bidirectional messages, and session management; post-record transcription should remain the fallback. No Live connection or credentialed account/model request has been validated yet.
+2. Add request cancellation and visible batch progress, then exercise MP3/FLAC encode/split with ffmpeg installed and absent.
+3. Run hosted Linux/Windows/macOS CI and manual microphone, recovery, clipboard, codec, API, and installer checks.
+4. Rehearse Rust release archives only after the native matrix and Go/Rust trigger separation are verified. Keep GoReleaser as the production release path until that checkpoint.
+
+### Future audio customization scope
+
+Checkpoint 16 matches the Go configuration fields for output directory, file format, quality, and waveform orientation, and exposes per-recording name/folder/format/quality choices. Future product scope can add optional start/end trimming, loudness normalization with a selectable target, noise reduction, channel/sample-rate/bit-depth controls, export presets and metadata, and a non-destructive preview before saving. These are proposals for later checkpoints, not current behavior.

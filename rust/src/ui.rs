@@ -35,13 +35,112 @@ pub fn render_recording_shell(frame: &mut Frame<'_>, status: &str) {
     );
 }
 
+/// Draw recording status plus a compact waveform in the configured orientation.
+pub fn render_live_recording(
+    frame: &mut Frame<'_>,
+    status: &str,
+    samples: &[f32],
+    orientation: &str,
+) {
+    let areas = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(3),
+            Constraint::Min(4),
+            Constraint::Length(5),
+            Constraint::Length(2),
+        ])
+        .split(frame.area());
+    frame.render_widget(
+        Paragraph::new("EchoMind • Recording")
+            .style(
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .block(Block::default().borders(Borders::ALL)),
+        areas[0],
+    );
+    frame.render_widget(
+        Paragraph::new(status).block(Block::default().title("Status").borders(Borders::ALL)),
+        areas[1],
+    );
+    let waveform = waveform_view(
+        samples,
+        areas[2].width.saturating_sub(2) as usize,
+        orientation,
+    );
+    frame.render_widget(
+        Paragraph::new(waveform).block(Block::default().title("Waveform").borders(Borders::ALL)),
+        areas[2],
+    );
+    frame.render_widget(
+        Paragraph::new("Enter: stop • p/Space: pause • c: cancel"),
+        areas[3],
+    );
+}
+
+fn waveform_view(samples: &[f32], width: usize, orientation: &str) -> String {
+    if samples.is_empty() || width == 0 {
+        return "Waiting for audio…".into();
+    }
+    let count = width.clamp(1, 64);
+    let start = samples.len().saturating_sub(count * 256);
+    let tail = &samples[start..];
+    let bars = (0..count)
+        .map(|index| {
+            let begin = index * tail.len() / count;
+            let end = ((index + 1) * tail.len() / count)
+                .max(begin + 1)
+                .min(tail.len());
+            tail[begin..end]
+                .iter()
+                .map(|sample| sample.abs())
+                .fold(0.0_f32, f32::max)
+                .clamp(0.0, 1.0)
+        })
+        .collect::<Vec<_>>();
+    if orientation.eq_ignore_ascii_case("vertical") {
+        let mut lines = Vec::new();
+        for row in (1..=4).rev() {
+            lines.push(
+                bars.iter()
+                    .map(|value| {
+                        if *value >= row as f32 / 4.0 {
+                            '█'
+                        } else {
+                            ' '
+                        }
+                    })
+                    .collect::<String>(),
+            );
+        }
+        lines.join("\n")
+    } else {
+        const LEVELS: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+        bars.iter()
+            .map(|value| LEVELS[(value * 8.0).round() as usize])
+            .collect()
+    }
+}
+
 /// Draw the post-record choices for saving, transcribing, or discarding a recording.
+pub struct RecordingSavePreview<'a> {
+    pub file_name: &'a str,
+    pub directory: &'a str,
+    pub format: &'a str,
+    pub quality: &'a str,
+}
+
 pub fn render_post_record_menu(
     frame: &mut Frame<'_>,
     elapsed: Duration,
     selected: usize,
     dropped_chunks: u64,
+    preview: &RecordingSavePreview<'_>,
 ) {
+    let format = preview.format;
+    let format_label = format.to_ascii_uppercase();
     let area = frame.area();
     let content = Layout::default()
         .direction(Direction::Vertical)
@@ -51,7 +150,7 @@ pub fn render_post_record_menu(
             Constraint::Length(3),
             Constraint::Length(3),
             Constraint::Length(3),
-            Constraint::Length(2),
+            Constraint::Length(4),
         ])
         .split(area);
     frame.render_widget(
@@ -65,9 +164,9 @@ pub fn render_post_record_menu(
         content[0],
     );
     let save_label = if dropped_chunks > 0 {
-        format!("Save partial WAV ({dropped_chunks} audio blocks were dropped)")
+        format!("Save partial {format_label} ({dropped_chunks} audio blocks were dropped)")
     } else {
-        "Save WAV".to_owned()
+        format!("Save {format_label}")
     };
     let save_style = if selected == 0 {
         Style::default()
@@ -108,7 +207,7 @@ pub fn render_post_record_menu(
         content[2],
     );
     frame.render_widget(
-        Paragraph::new("Save WAV & Transcribe")
+        Paragraph::new(format!("Save {format_label} & Transcribe"))
             .style(save_transcribe_style)
             .block(Block::default().borders(Borders::ALL)),
         content[3],
@@ -120,9 +219,7 @@ pub fn render_post_record_menu(
         content[4],
     );
     frame.render_widget(
-        Paragraph::new(
-            "Up/Down: select | Enter: confirm | s: save | t: transcribe | b: both | d: discard",
-        ),
+        Paragraph::new(format!("File: {}.{format} | Folder: {} | Quality: {}\nUp/Down: select | Enter: confirm | f: format | q: quality | n: name | a: folder\ns: save | t: transcribe | b: both | d: discard", preview.file_name, preview.directory, preview.quality)),
         content[5],
     );
 }
@@ -180,13 +277,14 @@ pub fn render_history_browser(
     frame: &mut Frame<'_>,
     entries: &[crate::config::HistoryEntry],
     selected: usize,
+    status: &str,
 ) {
     let areas = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(3),
             Constraint::Min(4),
-            Constraint::Length(2),
+            Constraint::Length(3),
         ])
         .split(frame.area());
     let columns = Layout::default()
@@ -246,10 +344,15 @@ pub fn render_history_browser(
             .block(Block::default().title("Details").borders(Borders::ALL)),
         columns[1],
     );
-    frame.render_widget(Paragraph::new("Up/Down: select | q/Esc: close"), areas[2]);
+    frame.render_widget(
+        Paragraph::new(format!(
+            "Up/Down: select | Enter/o: open file | t: open transcript | q/Esc: close\n{status}"
+        )),
+        areas[2],
+    );
 }
 
-/// Render a small keyboard editor for common transcription preferences.
+/// Render editable preferences; API key content is never included in the frame.
 pub fn render_config_editor(
     frame: &mut Frame<'_>,
     config: &crate::config::Config,
@@ -259,14 +362,34 @@ pub fn render_config_editor(
     let mode = config.transcription_mode.as_deref().unwrap_or("smart");
     let batch = config.batch_minutes.unwrap_or(10);
     let values = [
+        format!("Default directory: {}", config.default_directory),
+        format!("Default audio format: {}", config.default_format),
+        format!("Audio quality: {}", config.default_quality),
+        format!("Waveform orientation: {}", config.waveform_orientation),
         format!("AI provider: {}", config.ai_provider),
         format!("AI model: {}", config.ai_model),
+        format!(
+            "API key: {} (value hidden)",
+            if config.api_key.as_deref().is_some_and(|key| !key.is_empty()) {
+                "configured"
+            } else {
+                "not configured"
+            }
+        ),
         format!("Transcription mode: {mode}"),
         format!(
             "Speaker diarization: {}",
             yes_no(config.speaker_diarization)
         ),
         format!("Include timestamps: {}", yes_no(config.include_timestamps)),
+        format!(
+            "Translate to: {}",
+            config.translate_to.as_deref().unwrap_or("(disabled)")
+        ),
+        format!(
+            "Vocabulary: {}",
+            config.custom_vocabulary.as_deref().unwrap_or("(empty)")
+        ),
         format!("Batch duration: {batch} minutes"),
     ];
     let mut lines = vec!["EchoMind configuration".to_owned(), String::new()];
@@ -278,27 +401,9 @@ pub fn render_config_editor(
     );
     lines.extend([
         String::new(),
-        format!(
-            "API key configured: {} (value hidden)",
-            yes_no(
-                config
-                    .api_key
-                    .as_deref()
-                    .is_some_and(|key| !key.trim().is_empty())
-            )
-        ),
-        format!("Directory: {}", config.default_directory),
-        format!(
-            "Translate to: {}",
-            config.translate_to.as_deref().unwrap_or("(disabled)")
-        ),
-        format!(
-            "Vocabulary: {}",
-            config.custom_vocabulary.as_deref().unwrap_or("(empty)")
-        ),
         String::new(),
         status.to_owned(),
-        "Up/Down: field | Left/Right/Enter: change | s: save | q: exit".into(),
+        "Up/Down: field | Left/Right: cycle | type/Backspace: edit text | Delete: clear | Enter: toggle | s: save | q: exit".into(),
     ]);
     let area = frame.area();
     frame.render_widget(
@@ -350,7 +455,20 @@ mod tests {
         let backend = TestBackend::new(60, 20);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
-            .draw(|frame| render_post_record_menu(frame, Duration::from_secs(65), 0, 0))
+            .draw(|frame| {
+                render_post_record_menu(
+                    frame,
+                    Duration::from_secs(65),
+                    0,
+                    0,
+                    &super::RecordingSavePreview {
+                        file_name: "recording",
+                        directory: "~/Recordings",
+                        format: "wav",
+                        quality: "medium",
+                    },
+                )
+            })
             .unwrap();
         let rendered = terminal
             .backend()
@@ -370,7 +488,20 @@ mod tests {
         let backend = TestBackend::new(70, 20);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
-            .draw(|frame| render_post_record_menu(frame, Duration::from_secs(10), 0, 3))
+            .draw(|frame| {
+                render_post_record_menu(
+                    frame,
+                    Duration::from_secs(10),
+                    0,
+                    3,
+                    &super::RecordingSavePreview {
+                        file_name: "recording",
+                        directory: "~/Recordings",
+                        format: "wav",
+                        quality: "medium",
+                    },
+                )
+            })
             .unwrap();
         let rendered = terminal
             .backend()
@@ -415,7 +546,7 @@ mod tests {
             transcript_path: Some("C:/recordings/meeting_transcript.md".into()),
         }];
         terminal
-            .draw(|frame| render_history_browser(frame, &entries, 0))
+            .draw(|frame| render_history_browser(frame, &entries, 0, ""))
             .unwrap();
         let rendered = terminal
             .backend()
@@ -447,7 +578,7 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert!(rendered.contains("AI provider"));
-        assert!(rendered.contains("API key configured: yes"));
+        assert!(rendered.contains("API key: configured"));
         assert!(!rendered.contains("do-not-render-this"));
     }
 }

@@ -2,20 +2,137 @@ use crate::audio::AudioCapture;
 use crate::clipboard;
 use crate::config::{self, Config};
 use crate::transcribe;
-use crate::ui::{render_post_record_menu, render_recording_shell, render_transcript_review};
+use crate::ui::{
+    render_live_recording, render_post_record_menu, render_recording_shell,
+    render_transcript_review,
+};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use std::error::Error;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+fn clear_recovery(file: &mut File) -> io::Result<()> {
+    file.set_len(0)?;
+    file.seek(SeekFrom::Start(0))?;
+    file.sync_all()
+}
+
+fn recover_interrupted_recording(
+    config: &Config,
+    recovery_path: &std::path::Path,
+) -> Result<(), Box<dyn Error>> {
+    let bytes = match fs::read(recovery_path) {
+        Ok(bytes) if !bytes.is_empty() => bytes,
+        Ok(_) => {
+            let _ = fs::remove_file(recovery_path);
+            return Ok(());
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    if bytes.starts_with(b"EMR1") && bytes.len() == 10 {
+        let _ = fs::remove_file(recovery_path);
+        return Ok(());
+    }
+    let mut terminal = ratatui::init();
+    let choice = (|| -> Result<bool, Box<dyn Error>> {
+        loop {
+            terminal.draw(|frame| render_recording_shell(frame, "An interrupted recording was found.\n\nPress r to recover it as WAV, or d to discard it."))?;
+            if !event::poll(Duration::from_millis(100))? {
+                continue;
+            }
+            let Event::Key(key) = event::read()? else {
+                continue;
+            };
+            if key.kind != KeyEventKind::Press {
+                continue;
+            }
+            match key.code {
+                KeyCode::Char('r') | KeyCode::Enter => return Ok(true),
+                KeyCode::Char('d') | KeyCode::Esc | KeyCode::Char('q') => return Ok(false),
+                _ => {}
+            }
+        }
+    })();
+    ratatui::restore();
+    if choice? {
+        let (sample_rate, channels, data) = if bytes.starts_with(b"EMR1") && bytes.len() >= 10 {
+            (
+                u32::from_le_bytes(bytes[4..8].try_into()?),
+                u16::from_le_bytes(bytes[8..10].try_into()?),
+                &bytes[10..],
+            )
+        } else {
+            // The Go recorder stored raw mono f32 samples at 44.1 kHz.
+            (44_100, 1, bytes.as_slice())
+        };
+        if data.len() % 4 != 0 || sample_rate == 0 || channels == 0 {
+            return Err("interrupted recording data is incomplete or has an invalid header".into());
+        }
+        let samples = data
+            .chunks_exact(4)
+            .map(|chunk| f32::from_le_bytes(chunk.try_into().expect("four-byte sample")))
+            .collect::<Vec<_>>();
+        if samples.is_empty() {
+            return Err("interrupted recording contains no audio samples".into());
+        }
+        let directory = PathBuf::from(config::expand_path(&config.default_directory));
+        fs::create_dir_all(&directory)?;
+        let recovered_path = save_recording_at(
+            &directory,
+            &format!(
+                "recovered_{}",
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs()
+            ),
+            &samples,
+            sample_rate,
+            channels,
+        )?;
+        config::add_to_history(
+            &config::history_file()?,
+            config::HistoryEntry {
+                timestamp: rfc3339_now(),
+                file_name: recovered_path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                file_path: recovered_path.to_string_lossy().into_owned(),
+                format: "wav".into(),
+                r#type: Some("audio".into()),
+                transcript_path: None,
+            },
+        )?;
+    }
+    let _ = fs::remove_file(recovery_path);
+    Ok(())
+}
+
 pub fn run() -> Result<(), Box<dyn Error>> {
     let config = config::load_config(&config::config_file()?)?;
+    let config_directory = config::config_dir()?;
+    recover_interrupted_recording(&config, &config_directory.join("recovery.bin"))?;
+    let recovery_path = config_directory.join("rust-recovery.bin");
+    recover_interrupted_recording(&config, &recovery_path)?;
     let mut capture = AudioCapture::start_default().map_err(io::Error::other)?;
+    fs::create_dir_all(
+        recovery_path
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new(".")),
+    )?;
+    let mut recovery = File::create(&recovery_path)?;
+    recovery.write_all(b"EMR1")?;
+    recovery.write_all(&capture.sample_rate.to_le_bytes())?;
+    recovery.write_all(&capture.channels.to_le_bytes())?;
     let mut samples = Vec::new();
     let mut paused = false;
     let mut started = Instant::now();
@@ -35,9 +152,12 @@ pub fn run() -> Result<(), Box<dyn Error>> {
         &mut prior_elapsed,
         &mut status,
         &config,
+        &mut recovery,
     );
     ratatui::restore();
+    drop(recovery);
     result?;
+    let _ = fs::remove_file(recovery_path);
     Ok(())
 }
 
@@ -51,9 +171,10 @@ fn run_event_loop(
     prior_elapsed: &mut Duration,
     status: &mut String,
     config: &Config,
+    recovery: &mut File,
 ) -> Result<(), Box<dyn Error>> {
     loop {
-        drain_audio(capture, samples)?;
+        drain_audio(capture, samples, recovery)?;
         let elapsed = elapsed_time(*paused, *started, *prior_elapsed);
         terminal.draw(|frame| {
             let text = format!(
@@ -63,7 +184,7 @@ fn run_event_loop(
                 samples.len(),
                 capture.dropped_chunks()
             );
-            render_recording_shell(frame, &text);
+            render_live_recording(frame, &text, samples, &config.waveform_orientation);
         })?;
 
         if !event::poll(Duration::from_millis(50))? {
@@ -76,7 +197,10 @@ fn run_event_loop(
             continue;
         }
         match key.code {
-            KeyCode::Char('c') | KeyCode::Esc => return Ok(()),
+            KeyCode::Char('c') | KeyCode::Esc => {
+                clear_recovery(recovery)?;
+                return Ok(());
+            }
             KeyCode::Char('p') | KeyCode::Char(' ') => {
                 if *paused {
                     capture.resume().map_err(io::Error::other)?;
@@ -84,7 +208,7 @@ fn run_event_loop(
                     *paused = false;
                     *status = "Microphone resumed".into();
                 } else {
-                    drain_audio(capture, samples)?;
+                    drain_audio(capture, samples, recovery)?;
                     capture.pause().map_err(io::Error::other)?;
                     *prior_elapsed += started.elapsed();
                     *paused = true;
@@ -92,19 +216,22 @@ fn run_event_loop(
                 }
             }
             KeyCode::Enter => {
-                drain_audio(capture, samples)?;
+                drain_audio(capture, samples, recovery)?;
                 let elapsed = elapsed_time(*paused, *started, *prior_elapsed);
                 if samples.is_empty() {
                     return Err(io::Error::other("no microphone samples were captured").into());
                 }
                 capture.pause().map_err(io::Error::other)?;
-                let choice = run_post_record_menu(terminal, elapsed, capture.dropped_chunks())?;
+                let selection =
+                    run_post_record_menu(terminal, elapsed, capture.dropped_chunks(), config)?;
+                let choice = selection.choice;
                 if choice == PostRecordChoice::Discard {
+                    clear_recovery(recovery)?;
                     return Ok(());
                 }
                 let audio_path = match choice {
                     PostRecordChoice::Save | PostRecordChoice::SaveAndTranscribe => Some(
-                        save_recording(config, samples, capture.sample_rate, capture.channels)?,
+                        save_recording(samples, capture.sample_rate, capture.channels, &selection)?,
                     ),
                     _ => None,
                 };
@@ -154,12 +281,15 @@ fn run_event_loop(
                                 .to_string_lossy()
                                 .into_owned(),
                             file_path: path.to_string_lossy().into_owned(),
-                            format: "wav".into(),
+                            format: selection.format.clone(),
                             r#type: Some("audio".into()),
                             transcript_path: transcript_path
                                 .map(|path| path.to_string_lossy().into_owned()),
                         },
                     )?;
+                }
+                if audio_path.is_some() || transcript_result.is_ok() {
+                    clear_recovery(recovery)?;
                 }
                 if let Some(path) = transcript_path {
                     config::add_to_history(
@@ -213,8 +343,17 @@ fn run_event_loop(
     }
 }
 
-fn drain_audio(capture: &AudioCapture, samples: &mut Vec<f32>) -> Result<(), String> {
+fn drain_audio(
+    capture: &AudioCapture,
+    samples: &mut Vec<f32>,
+    recovery: &mut File,
+) -> Result<(), String> {
     while let Some(chunk) = capture.try_next_samples()? {
+        for sample in &chunk {
+            recovery
+                .write_all(&sample.to_le_bytes())
+                .map_err(|error| error.to_string())?;
+        }
         samples.extend(chunk);
     }
     Ok(())
@@ -263,23 +402,163 @@ fn rfc3339_from_unix(seconds: u64) -> String {
 }
 
 fn save_recording(
-    config: &Config,
     samples: &[f32],
     sample_rate: u32,
     channels: u16,
+    selection: &PostRecordSelection,
 ) -> io::Result<PathBuf> {
-    let directory = PathBuf::from(config::expand_path(&config.default_directory));
+    let directory = PathBuf::from(config::expand_path(&selection.directory));
     fs::create_dir_all(&directory)?;
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    save_recording_at(&directory, timestamp, samples, sample_rate, channels)
+    let stem = if selection.file_name.trim().is_empty() {
+        format!("recording_{timestamp}")
+    } else {
+        selection.file_name.trim().to_owned()
+    };
+    if stem.contains('/') || stem.contains('\\') || stem == "." || stem == ".." {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "recording name must not contain path separators",
+        ));
+    }
+    save_recording_with_options(
+        &directory,
+        &stem,
+        &selection.format,
+        &selection.quality,
+        samples,
+        sample_rate,
+        channels,
+    )
+}
+
+fn save_recording_with_options(
+    directory: &std::path::Path,
+    stem: &str,
+    format: &str,
+    quality: &str,
+    samples: &[f32],
+    sample_rate: u32,
+    channels: u16,
+) -> io::Result<PathBuf> {
+    if format == "wav" {
+        return save_recording_at(directory, stem, samples, sample_rate, channels);
+    }
+    if !matches!(format, "mp3" | "flac") {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("unsupported recording format: {format}"),
+        ));
+    }
+    let wav = encode_wav(samples, sample_rate, channels)?;
+    for suffix in 0..10_000_u32 {
+        let name = if suffix == 0 {
+            format!("{stem}.{format}")
+        } else {
+            format!("{stem}_{suffix:02}.{format}")
+        };
+        let destination = directory.join(name);
+        if destination.exists() {
+            continue;
+        }
+        let temporary = directory.join(format!(
+            ".echomind-{}-{}.{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos(),
+            format
+        ));
+        let codec_args = if format == "mp3" {
+            vec![
+                "-codec:a",
+                "libmp3lame",
+                "-b:a",
+                match quality {
+                    "low" => "64k",
+                    "high" => "192k",
+                    _ => "128k",
+                },
+            ]
+        } else {
+            vec![
+                "-codec:a",
+                "flac",
+                "-compression_level",
+                match quality {
+                    "low" => "0",
+                    "high" => "8",
+                    _ => "5",
+                },
+            ]
+        };
+        let mut child = Command::new("ffmpeg")
+            .args([
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "wav",
+                "-i",
+                "pipe:0",
+            ])
+            .args(codec_args)
+            .arg(&temporary)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!("{format} recording export requires ffmpeg on PATH: {error}"),
+                )
+            })?;
+        if let Some(mut stdin) = child.stdin.take() {
+            if let Err(error) = stdin.write_all(&wav) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = fs::remove_file(&temporary);
+                return Err(error);
+            }
+        }
+        let output = child.wait_with_output()?;
+        if !output.status.success() {
+            let _ = fs::remove_file(&temporary);
+            return Err(io::Error::other(format!(
+                "ffmpeg could not encode {format}: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+        match fs::hard_link(&temporary, &destination) {
+            Ok(()) => {
+                let _ = fs::remove_file(temporary);
+                return Ok(destination);
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                let _ = fs::remove_file(temporary);
+            }
+            Err(error) => {
+                let _ = fs::remove_file(temporary);
+                return Err(error);
+            }
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not allocate an unused recording filename",
+    ))
 }
 
 fn save_recording_at(
     directory: &std::path::Path,
-    timestamp: u64,
+    stem: &str,
     samples: &[f32],
     sample_rate: u32,
     channels: u16,
@@ -287,9 +566,9 @@ fn save_recording_at(
     let wav = encode_wav(samples, sample_rate, channels)?;
     for suffix in 0..10_000_u32 {
         let name = if suffix == 0 {
-            format!("recording_{timestamp}.wav")
+            format!("{stem}.wav")
         } else {
-            format!("recording_{timestamp}_{suffix:02}.wav")
+            format!("{stem}_{suffix:02}.wav")
         };
         let path = directory.join(name);
         match OpenOptions::new().write(true).create_new(true).open(&path) {
@@ -323,14 +602,46 @@ enum PostRecordChoice {
     Discard,
 }
 
+struct PostRecordSelection {
+    choice: PostRecordChoice,
+    file_name: String,
+    directory: String,
+    format: String,
+    quality: String,
+}
+
 fn run_post_record_menu(
     terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
     elapsed: Duration,
     dropped_chunks: u64,
-) -> Result<PostRecordChoice, Box<dyn Error>> {
+    config: &Config,
+) -> Result<PostRecordSelection, Box<dyn Error>> {
     let mut selected = 0_usize;
+    let mut format = config.default_format.to_ascii_lowercase();
+    let mut quality = config.default_quality.to_ascii_lowercase();
+    let mut directory = config.default_directory.clone();
+    let mut file_name = format!(
+        "recording_{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+    );
     loop {
-        terminal.draw(|frame| render_post_record_menu(frame, elapsed, selected, dropped_chunks))?;
+        terminal.draw(|frame| {
+            render_post_record_menu(
+                frame,
+                elapsed,
+                selected,
+                dropped_chunks,
+                &crate::ui::RecordingSavePreview {
+                    file_name: &file_name,
+                    directory: &directory,
+                    format: &format,
+                    quality: &quality,
+                },
+            )
+        })?;
         if !event::poll(Duration::from_millis(100))? {
             continue;
         }
@@ -343,20 +654,109 @@ fn run_post_record_menu(
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => selected = (selected + 3) % 4,
             KeyCode::Down | KeyCode::Char('j') => selected = (selected + 1) % 4,
-            KeyCode::Char('s') => return Ok(PostRecordChoice::Save),
-            KeyCode::Char('t') => return Ok(PostRecordChoice::TranscribeOnly),
-            KeyCode::Char('b') => return Ok(PostRecordChoice::SaveAndTranscribe),
-            KeyCode::Char('d') | KeyCode::Esc | KeyCode::Char('q') => {
-                return Ok(PostRecordChoice::Discard);
+            KeyCode::Char('f') => cycle_option(&mut format, &["wav", "mp3", "flac"]),
+            KeyCode::Char('q') => cycle_option(&mut quality, &["low", "medium", "high"]),
+            KeyCode::Char('n') => {
+                if let Some(value) = run_text_prompt(terminal, "Recording file name", &file_name)? {
+                    file_name = value;
+                }
+            }
+            KeyCode::Char('a') => {
+                if let Some(value) = run_text_prompt(terminal, "Recording folder", &directory)? {
+                    directory = value;
+                }
+            }
+            KeyCode::Char('s') => {
+                return Ok(PostRecordSelection {
+                    choice: PostRecordChoice::Save,
+                    file_name,
+                    directory,
+                    format,
+                    quality,
+                });
+            }
+            KeyCode::Char('t') => {
+                return Ok(PostRecordSelection {
+                    choice: PostRecordChoice::TranscribeOnly,
+                    file_name,
+                    directory,
+                    format,
+                    quality,
+                });
+            }
+            KeyCode::Char('b') => {
+                return Ok(PostRecordSelection {
+                    choice: PostRecordChoice::SaveAndTranscribe,
+                    file_name,
+                    directory,
+                    format,
+                    quality,
+                });
+            }
+            KeyCode::Char('d') | KeyCode::Esc | KeyCode::Char('x') => {
+                return Ok(PostRecordSelection {
+                    choice: PostRecordChoice::Discard,
+                    file_name,
+                    directory,
+                    format,
+                    quality,
+                });
             }
             KeyCode::Enter => {
-                return Ok(match selected {
+                let choice = match selected {
                     0 => PostRecordChoice::Save,
                     1 => PostRecordChoice::TranscribeOnly,
                     2 => PostRecordChoice::SaveAndTranscribe,
                     _ => PostRecordChoice::Discard,
+                };
+                return Ok(PostRecordSelection {
+                    choice,
+                    file_name,
+                    directory,
+                    format,
+                    quality,
                 });
             }
+            _ => {}
+        }
+    }
+}
+
+fn cycle_option(value: &mut String, choices: &[&str]) {
+    let index = choices
+        .iter()
+        .position(|choice| *choice == value)
+        .unwrap_or(0);
+    *value = choices[(index + 1) % choices.len()].to_owned();
+}
+
+fn run_text_prompt(
+    terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
+    title: &str,
+    initial: &str,
+) -> Result<Option<String>, Box<dyn Error>> {
+    let mut value = initial.to_owned();
+    loop {
+        terminal.draw(|frame| {
+            let text = format!("{title}\n\n{value}\n\nType to edit | Backspace: erase | Enter: accept | Esc: cancel");
+            frame.render_widget(ratatui::widgets::Paragraph::new(text).block(ratatui::widgets::Block::default().borders(ratatui::widgets::Borders::ALL)), frame.area());
+        })?;
+        if !event::poll(Duration::from_millis(100))? {
+            continue;
+        }
+        let Event::Key(key) = event::read()? else {
+            continue;
+        };
+        if key.kind != KeyEventKind::Press {
+            continue;
+        }
+        match key.code {
+            KeyCode::Enter => return Ok(Some(value.trim().to_owned())),
+            KeyCode::Esc => return Ok(None),
+            KeyCode::Backspace => {
+                value.pop();
+            }
+            KeyCode::Char(character) if !character.is_control() => value.push(character),
             _ => {}
         }
     }
@@ -752,8 +1152,8 @@ mod tests {
     fn recording_filename_does_not_overwrite_existing_audio() {
         let dir = std::env::temp_dir().join(format!("echomind-name-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let first = save_recording_at(&dir, 123, &[0.0], 44_100, 1).unwrap();
-        let second = save_recording_at(&dir, 123, &[0.5], 44_100, 1).unwrap();
+        let first = save_recording_at(&dir, "recording_123", &[0.0], 44_100, 1).unwrap();
+        let second = save_recording_at(&dir, "recording_123", &[0.5], 44_100, 1).unwrap();
         assert_ne!(first, second);
         assert_eq!(fs::read(&first).unwrap()[44..], [0, 0]);
         assert_eq!(

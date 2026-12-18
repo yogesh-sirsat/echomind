@@ -189,6 +189,40 @@ Continue parity with history file actions, codec support, and release packaging.
 
 Continue with the remaining config fields and history open-file actions. Then decide whether true Gemini Live streaming is required, proceed with recovery/codecs, and keep native OS/release validation before any Rust release ownership changes.
 
+## Checkpoint 16 - Recording options and remaining local parity
+
+**Date:** 2026-12-19
+**Branch:** `rust-rewrite`
+
+### Changes
+
+- Expanded the config editor to cover output folder, WAV/MP3/FLAC, quality, waveform orientation, provider/model/API key, transcription mode, speaker labels, timestamps, translation language, vocabulary, and batch length. Text fields support typing, Backspace, and Delete. The API key is never drawn into the UI.
+- Added per-recording name, folder, format, and quality choices after capture. WAV is encoded directly. MP3 uses `ffmpeg` `libmp3lame` at 64/128/192 kbit/s for low/medium/high; FLAC maps those choices to compression levels 0/5/8. Codec exports fail clearly if `ffmpeg` is unavailable and keep collision-safe destination names.
+- Rendered the configured horizontal or vertical waveform during capture.
+- Added interrupted-recording recovery. Rust writes a versioned recovery file separate from Go's `recovery.bin`, reads both formats, recovers Go's legacy raw mono float samples at 44.1 kHz, and records recovered WAVs in history. The Rust-specific file avoids making an old Go build misread Rust's metadata header.
+- Added history actions to open the selected file or transcript through the OS default application, reporting missing/moved files in the browser.
+- Added optional ffmpeg splitting for non-WAV transcription files. When ffmpeg is missing or cannot split a file, the existing whole-file request remains available.
+- Added the future audio customization scope to `RUST_MIGRATION_PLAN.md`: trim, normalization, noise reduction, sample/channel/bit-depth choices, export presets/metadata, and preview-before-save.
+- Go code, GoReleaser, and Go release workflows remain unchanged.
+
+### Verification
+
+- `cargo fmt --check` passed.
+- `cargo check --locked --offline` passed.
+- `cargo clippy --locked --offline --all-targets -- -D warnings` passed; this compiled all targets but tests were not executed in this checkpoint.
+- `git diff --check` passed.
+- No microphone capture, real Gemini request, or ffmpeg encode/split was run in this environment.
+
+### Remaining work
+
+- Gemini Live transcription remains a separate WebSocket capture path. Google's current guide specifies 16 kHz little-endian PCM streaming and bidirectional JSON messages; this requires dedicated session lifecycle and reconnect handling, plus validation with an API key and microphone.
+- Add request cancellation/batch progress and test ffmpeg paths on machines with and without ffmpeg.
+- Run native Linux/Windows/macOS microphone, clipboard, recovery, installer, and release workflow checks. Rust is still not a GoReleaser replacement.
+
+### Next checkpoint
+
+Prototype Gemini Live transcription without removing post-record transcription. Then add cancellation/progress and run the platform/manual validation gates before considering any release workflow change.
+
 ## Checkpoint 14 - Remaining migration work inventory and handoff
 
 **Date:** 2026-12-19

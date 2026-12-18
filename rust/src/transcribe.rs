@@ -6,6 +6,7 @@ use std::env;
 use std::error::Error;
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 use std::time::Duration;
 
 const OPENAI_BASE_URL: &str = "https://api.openai.com/v1";
@@ -368,7 +369,14 @@ impl GeminiTranscriber {
         if bytes.is_empty() {
             return Err("cannot transcribe an empty audio file".into());
         }
-        let chunks = split_wav_batches(&bytes, mime, batch_minutes)?;
+        let mut chunks = split_wav_batches(&bytes, mime, batch_minutes)?;
+        if extension != "wav" && chunks.len() == 1 {
+            if let Ok(split) = split_non_wav_with_ffmpeg(path, batch_minutes) {
+                if split.len() > 1 {
+                    chunks = split;
+                }
+            }
+        }
         let mut transcripts = Vec::new();
         for (index, chunk) in chunks.iter().enumerate() {
             let mut transcript =
@@ -768,6 +776,71 @@ fn split_wav_batches(
         start_frame = end_frame;
     }
     Ok(chunks)
+}
+
+fn split_non_wav_with_ffmpeg(
+    path: &Path,
+    batch_minutes: u8,
+) -> Result<Vec<AudioChunk>, Box<dyn Error>> {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    let directory =
+        std::env::temp_dir().join(format!("echomind-batches-{}-{nonce}", std::process::id()));
+    fs::create_dir(&directory)?;
+    let pattern = directory.join("chunk_%04d.wav");
+    let seconds = u64::from(if batch_minutes == 0 {
+        10
+    } else {
+        batch_minutes.min(15)
+    }) * 60;
+    let result = Command::new("ffmpeg")
+        .args(["-nostdin", "-v", "error", "-i"])
+        .arg(path)
+        .args(["-f", "segment", "-segment_time"])
+        .arg(seconds.to_string())
+        .args(["-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le"])
+        .arg(pattern)
+        .output();
+    let chunks_result = (|| -> Result<Vec<AudioChunk>, Box<dyn Error>> {
+        let output = result?;
+        if !output.status.success() {
+            return Err(format!(
+                "ffmpeg could not split audio: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )
+            .into());
+        }
+        let mut paths = fs::read_dir(&directory)?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|file| file.extension().is_some_and(|ext| ext == "wav"))
+            .collect::<Vec<_>>();
+        paths.sort();
+        if paths.len() < 2 {
+            return Ok(Vec::new());
+        }
+        let mut chunks = Vec::with_capacity(paths.len());
+        let mut offset = Duration::ZERO;
+        for file in paths {
+            let bytes = fs::read(file)?;
+            let duration = parse_pcm_wav(&bytes)?
+                .map(|layout| {
+                    let frames = (layout.data_end - layout.data_start) / layout.block_align;
+                    Duration::from_secs_f64(frames as f64 / f64::from(layout.sample_rate))
+                })
+                .unwrap_or_default();
+            chunks.push(AudioChunk {
+                bytes,
+                mime: "audio/wav".into(),
+                offset,
+            });
+            offset += duration;
+        }
+        Ok(chunks)
+    })();
+    let _ = fs::remove_dir_all(directory);
+    chunks_result
 }
 
 fn parse_pcm_wav(bytes: &[u8]) -> Result<Option<WavLayout>, Box<dyn Error>> {

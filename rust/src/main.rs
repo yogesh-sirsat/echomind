@@ -1,6 +1,6 @@
 use clap::Parser;
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
-use std::process::ExitCode;
+use std::process::{Command as ProcessCommand, ExitCode};
 use std::time::Duration;
 
 fn main() -> ExitCode {
@@ -150,9 +150,23 @@ fn run_config_editor(
             }
             match key.code {
                 KeyCode::Up | KeyCode::Char('k') => selected = selected.saturating_sub(1),
-                KeyCode::Down | KeyCode::Char('j') => selected = (selected + 1).min(5),
+                KeyCode::Down | KeyCode::Char('j') => selected = (selected + 1).min(12),
                 KeyCode::Left | KeyCode::Right | KeyCode::Enter => {
-                    change_config_value(&mut config, selected, key.code != KeyCode::Left);
+                    if !matches!(selected, 0 | 5 | 6 | 10 | 11) {
+                        change_config_value(&mut config, selected, key.code != KeyCode::Left);
+                        changed = true;
+                    }
+                }
+                KeyCode::Char(character) if matches!(selected, 0 | 5 | 6 | 10 | 11) => {
+                    edit_config_text(&mut config, selected, Some(character));
+                    changed = true;
+                }
+                KeyCode::Backspace if matches!(selected, 0 | 5 | 6 | 10 | 11) => {
+                    edit_config_text(&mut config, selected, None);
+                    changed = true;
+                }
+                KeyCode::Delete if matches!(selected, 0 | 5 | 6 | 10 | 11) => {
+                    clear_config_text(&mut config, selected);
                     changed = true;
                 }
                 KeyCode::Char('s') => {
@@ -170,7 +184,18 @@ fn run_config_editor(
 
 fn change_config_value(config: &mut echomind::config::Config, selected: usize, forward: bool) {
     match selected {
-        0 => {
+        1 => cycle_string(&mut config.default_format, &["wav", "mp3", "flac"], forward),
+        2 => cycle_string(
+            &mut config.default_quality,
+            &["low", "medium", "high"],
+            forward,
+        ),
+        3 => cycle_string(
+            &mut config.waveform_orientation,
+            &["horizontal", "vertical"],
+            forward,
+        ),
+        4 => {
             let providers = ["gemini", "openai", "groq"];
             let index = providers
                 .iter()
@@ -185,17 +210,13 @@ fn change_config_value(config: &mut echomind::config::Config, selected: usize, f
             config.ai_model =
                 echomind::config::default_model_for_provider(&config.ai_provider).into();
         }
-        1 => {
-            config.ai_model =
-                echomind::config::default_model_for_provider(&config.ai_provider).into()
-        }
-        2 => {
+        7 => {
             let verbatim = config.transcription_mode.as_deref() == Some("verbatim");
             config.transcription_mode = Some(if verbatim { "smart" } else { "verbatim" }.into());
         }
-        3 => config.speaker_diarization = !config.speaker_diarization,
-        4 => config.include_timestamps = !config.include_timestamps,
-        5 => {
+        8 => config.speaker_diarization = !config.speaker_diarization,
+        9 => config.include_timestamps = !config.include_timestamps,
+        12 => {
             let batches = [5, 10, 15];
             let index = batches
                 .iter()
@@ -212,6 +233,52 @@ fn change_config_value(config: &mut echomind::config::Config, selected: usize, f
     }
 }
 
+fn cycle_string(value: &mut String, choices: &[&str], forward: bool) {
+    let index = choices
+        .iter()
+        .position(|choice| *choice == value)
+        .unwrap_or(0);
+    let next = if forward {
+        (index + 1) % choices.len()
+    } else {
+        (index + choices.len() - 1) % choices.len()
+    };
+    *value = choices[next].to_owned();
+}
+
+fn edit_config_text(
+    config: &mut echomind::config::Config,
+    selected: usize,
+    character: Option<char>,
+) {
+    let target = match selected {
+        0 => &mut config.default_directory,
+        5 => &mut config.ai_model,
+        6 => config.api_key.get_or_insert_with(String::new),
+        10 => config.translate_to.get_or_insert_with(String::new),
+        11 => config.custom_vocabulary.get_or_insert_with(String::new),
+        _ => return,
+    };
+    if let Some(character) = character {
+        if !character.is_control() {
+            target.push(character);
+        }
+    } else {
+        target.pop();
+    }
+}
+
+fn clear_config_text(config: &mut echomind::config::Config, selected: usize) {
+    match selected {
+        0 => config.default_directory.clear(),
+        5 => config.ai_model.clear(),
+        6 => config.api_key = None,
+        10 => config.translate_to = None,
+        11 => config.custom_vocabulary = None,
+        _ => {}
+    }
+}
+
 fn run_history() -> ExitCode {
     let result = (|| -> Result<(), Box<dyn std::error::Error>> {
         let path = echomind::config::history_file()?;
@@ -223,9 +290,10 @@ fn run_history() -> ExitCode {
         let mut terminal = ratatui::init();
         let browser_result = (|| -> Result<(), Box<dyn std::error::Error>> {
             let mut selected = 0_usize;
+            let mut status = String::new();
             loop {
                 terminal.draw(|frame| {
-                    echomind::ui::render_history_browser(frame, &entries, selected)
+                    echomind::ui::render_history_browser(frame, &entries, selected, &status)
                 })?;
                 if !event::poll(Duration::from_millis(100))? {
                     continue;
@@ -241,6 +309,23 @@ fn run_history() -> ExitCode {
                     KeyCode::Down | KeyCode::Char('j') => {
                         selected = (selected + 1).min(entries.len() - 1)
                     }
+                    KeyCode::Enter | KeyCode::Char('o') => {
+                        status = open_history_path(&entries[selected].file_path);
+                    }
+                    KeyCode::Char('t') => {
+                        let entry = &entries[selected];
+                        status = entry
+                            .transcript_path
+                            .as_deref()
+                            .or_else(|| {
+                                (entry.r#type.as_deref() == Some("transcript"))
+                                    .then_some(entry.file_path.as_str())
+                            })
+                            .map(open_history_path)
+                            .unwrap_or_else(|| {
+                                "Selected history item has no linked transcript".into()
+                            });
+                    }
                     KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
                     _ => {}
                 }
@@ -251,6 +336,24 @@ fn run_history() -> ExitCode {
         Ok(())
     })();
     report_result(result)
+}
+
+fn open_history_path(path: &str) -> String {
+    let file = std::path::Path::new(path);
+    if !file.exists() {
+        return format!("File is missing or was moved: {path}");
+    }
+    let (program, args): (&str, Vec<&std::ffi::OsStr>) = if cfg!(windows) {
+        ("explorer.exe", vec![file.as_os_str()])
+    } else if cfg!(target_os = "macos") {
+        ("open", vec![file.as_os_str()])
+    } else {
+        ("xdg-open", vec![file.as_os_str()])
+    };
+    match ProcessCommand::new(program).args(args).spawn() {
+        Ok(_) => format!("Opened {path}"),
+        Err(error) => format!("Could not open {path}: {error}"),
+    }
 }
 
 fn run_install() -> ExitCode {
@@ -347,7 +450,7 @@ mod tests {
     #[test]
     fn config_editor_cycles_provider_and_updates_its_default_model() {
         let mut config = Config::default();
-        change_config_value(&mut config, 0, true);
+        change_config_value(&mut config, 4, true);
         assert_eq!(config.ai_provider, "openai");
         assert_eq!(config.ai_model, "whisper-1");
     }
@@ -355,10 +458,10 @@ mod tests {
     #[test]
     fn config_editor_toggles_features_and_cycles_batch_length() {
         let mut config = Config::default();
-        change_config_value(&mut config, 2, true);
-        change_config_value(&mut config, 3, true);
-        change_config_value(&mut config, 4, true);
-        change_config_value(&mut config, 5, true);
+        change_config_value(&mut config, 7, true);
+        change_config_value(&mut config, 8, true);
+        change_config_value(&mut config, 9, true);
+        change_config_value(&mut config, 12, true);
         assert_eq!(config.transcription_mode.as_deref(), Some("verbatim"));
         assert!(config.speaker_diarization);
         assert!(config.include_timestamps);
