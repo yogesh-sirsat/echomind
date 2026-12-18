@@ -61,8 +61,8 @@ fn run_transcript(args: echomind::TranscriptArgs) -> ExitCode {
             prompt_parts.push(prompt.trim().to_owned());
         }
         let prompt = (!prompt_parts.is_empty()).then(|| prompt_parts.join(". "));
-        let transcriber = echomind::transcribe::OpenAiCompatibleTranscriber::from_config(&config)?;
-        let transcript = transcriber.transcribe_file(&audio_path, prompt.as_deref())?;
+        let transcript =
+            echomind::transcribe::transcribe_file(&config, &audio_path, prompt.as_deref())?;
 
         if let Some(output_arg) = args.out {
             let output = std::path::PathBuf::from(echomind::config::expand_path(&output_arg));

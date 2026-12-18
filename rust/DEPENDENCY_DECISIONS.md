@@ -19,8 +19,9 @@ Status: initial prototype selections. Revisit these before they become permanent
 
 - **Reqwest 0.13.5** is used with its blocking client, multipart form, JSON, and Rustls features. The CLI path is synchronous today, so blocking Reqwest avoids adding an async runtime just for the initial headless request. The timeout is bounded at three minutes.
 - Rustls avoids requiring system OpenSSL libraries in release environments. Its selected crypto provider currently adds AWS-LC build cost; CI should measure that on all native runners.
-- Provider keys are resolved from existing config first, then provider-specific environment variables, then `ECHOMIND_API_KEY`. Tests inject an environment lookup function and use a local mock HTTP server; they never need real provider credentials.
-- This checkpoint implements OpenAI/Groq compatible multipart transcription only. Gemini and advanced options remain explicit gaps.
+- Provider keys are resolved from existing config first, then provider-specific environment variables, then `ECHOMIND_API_KEY`. Gemini accepts `GEMINI_API_KEY`, `GOOGLE_API_KEY`, or `ECHOMIND_API_KEY`. Tests inject an environment lookup function and use a local mock HTTP server; they never need real provider credentials.
+- Gemini uses the same blocking Reqwest client and `base64` crate to send small audio files to the Gemini API `generateContent` endpoint as inline data. Its API key is sent in `x-goog-api-key`; no Gemini consumer-app login or subscription OAuth flow is used. Files over 14 MiB are rejected until the resumable Files API upload and batching path is ported.
+- The initial provider slice supported OpenAI/Groq compatible multipart transcription. The next slice adds Gemini single-file transcription; long-audio batching and advanced options remain explicit gaps.
 
 ## Rust version and dependency policy
 

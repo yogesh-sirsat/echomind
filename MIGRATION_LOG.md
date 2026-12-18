@@ -28,3 +28,33 @@
 ### Next step
 
 Review native CI results, add Gemini and long-audio batching behind provider-neutral interfaces, then validate one credentialed request manually without logging the credential.
+
+## Checkpoint 10 - Gemini API transcription
+
+**Date:** 2026-12-19  
+**Branch:** `rust-rewrite`
+
+### Changes
+
+- Connected the headless transcript command to provider-neutral dispatch. The existing Rust config defaults to Gemini, so a normal `transcript <file> --plain` now follows the Gemini path without requiring a provider override.
+- Implemented single-file Gemini API transcription through `v1beta/models/{model}:generateContent`, including the Go default model `gemini-transcribe-1`, inline audio data, `x-goog-api-key`, optional prompt text, and the API's audio transcription response parts.
+- Added Gemini key lookup from configured `api_key`, then `GEMINI_API_KEY`, `GOOGLE_API_KEY`, and `ECHOMIND_API_KEY` in that order.
+- Added an inline size guard at 14 MiB. Larger files receive a direct message because resumable Files API upload and long-audio batching are still pending.
+- Updated the Rust README and dependency notes. Go sources and GoReleaser configuration remain unchanged.
+
+### Verification
+
+- `cargo fmt` completed.
+- `cargo test --locked --offline` passed (24 tests, including two mocked Gemini API requests and Gemini key fallback; no real key or network provider call used).
+- `cargo fmt --check` and `cargo clippy --locked --offline --all-targets -- -D warnings` passed on the Windows host.
+- Cross-platform hosted CI checks are pending for this checkpoint.
+
+### Limitations
+
+- Only inline single-file Gemini transcription is supported. The Go Files API upload, batching, speaker diarization, timestamps, translation, and full SMART/VERBATIM option mapping still need porting.
+- The default model name matches the Go app; a real credentialed request has not been made in this session.
+- The Rust release workflow/artifacts remain unimplemented. GoReleaser still controls existing releases.
+
+### Next step
+
+Port Gemini Files API upload and long-audio batch handling, then map the provider-specific transcription options and validate against a real Gemini API key without logging it. Review hosted Rust CI and preserve the Go release pipeline during all follow-up work.
