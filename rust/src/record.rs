@@ -1,5 +1,6 @@
 use crate::audio::AudioCapture;
 use crate::config::{self, Config};
+use crate::transcribe;
 use crate::ui::{render_post_record_menu, render_recording_shell};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::Terminal;
@@ -95,10 +96,32 @@ fn run_event_loop(
                     return Err(io::Error::other("no microphone samples were captured").into());
                 }
                 capture.pause().map_err(io::Error::other)?;
-                if run_post_record_menu(terminal, elapsed, capture.dropped_chunks())? {
+                let choice = run_post_record_menu(terminal, elapsed, capture.dropped_chunks())?;
+                if choice != PostRecordChoice::Discard {
                     let path =
                         save_recording(config, samples, capture.sample_rate, capture.channels)?;
-                    let history_result = config::add_to_history(
+                    let transcript_result = if choice == PostRecordChoice::SaveAndTranscribe {
+                        let status = format!(
+                            "Saved {}. Transcribing with {} / {}...",
+                            path.display(),
+                            config.ai_provider,
+                            config.ai_model
+                        );
+                        terminal.draw(|frame| render_recording_shell(frame, &status))?;
+                        transcribe::transcribe_file(config, &path, None)
+                            .and_then(|text| {
+                                save_transcript_for_audio(&path, &text)
+                                    .map_err(|error| -> Box<dyn Error> { Box::new(error) })
+                            })
+                            .map(Some)
+                    } else {
+                        Ok(None)
+                    };
+                    let transcript_path = transcript_result
+                        .as_ref()
+                        .ok()
+                        .and_then(|path| path.as_ref());
+                    config::add_to_history(
                         &config::history_file()?,
                         config::HistoryEntry {
                             timestamp: rfc3339_now(),
@@ -110,22 +133,46 @@ fn run_event_loop(
                             file_path: path.to_string_lossy().into_owned(),
                             format: "wav".into(),
                             r#type: Some("audio".into()),
-                            transcript_path: None,
+                            transcript_path: transcript_path
+                                .map(|path| path.to_string_lossy().into_owned()),
                         },
-                    );
-                    let done = match history_result {
-                        Ok(()) => format!(
+                    )?;
+                    if let Some(transcript_path) = transcript_path {
+                        config::add_to_history(
+                            &config::history_file()?,
+                            config::HistoryEntry {
+                                timestamp: rfc3339_now(),
+                                file_name: transcript_path
+                                    .file_name()
+                                    .unwrap_or_default()
+                                    .to_string_lossy()
+                                    .into_owned(),
+                                file_path: transcript_path.to_string_lossy().into_owned(),
+                                format: "txt".into(),
+                                r#type: Some("transcript".into()),
+                                transcript_path: None,
+                            },
+                        )?;
+                    }
+                    let done = match &transcript_result {
+                        Ok(Some(transcript_path)) => format!(
+                            "Saved audio and transcript: {} | {}",
+                            path.display(),
+                            transcript_path.display()
+                        ),
+                        Ok(None) => format!(
                             "Saved {} after {}",
                             path.display(),
                             format_duration(elapsed)
                         ),
                         Err(error) => format!(
-                            "Saved {}, but history could not be updated: {error}",
+                            "Saved {}, but transcription failed: {error}",
                             path.display()
                         ),
                     };
                     terminal.draw(|frame| render_recording_shell(frame, &done))?;
                     std::thread::sleep(Duration::from_millis(900));
+                    transcript_result?;
                 }
                 return Ok(());
             }
@@ -236,11 +283,18 @@ fn save_recording_at(
     ))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PostRecordChoice {
+    Save,
+    SaveAndTranscribe,
+    Discard,
+}
+
 fn run_post_record_menu(
     terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
     elapsed: Duration,
     dropped_chunks: u64,
-) -> Result<bool, Box<dyn Error>> {
+) -> Result<PostRecordChoice, Box<dyn Error>> {
     let mut selected = 0_usize;
     loop {
         terminal.draw(|frame| render_post_record_menu(frame, elapsed, selected, dropped_chunks))?;
@@ -254,14 +308,64 @@ fn run_post_record_menu(
             continue;
         }
         match key.code {
-            KeyCode::Up | KeyCode::Char('k') => selected = (selected + 1) % 2,
-            KeyCode::Down | KeyCode::Char('j') => selected = (selected + 1) % 2,
-            KeyCode::Char('s') => return Ok(true),
-            KeyCode::Char('d') | KeyCode::Esc | KeyCode::Char('q') => return Ok(false),
-            KeyCode::Enter => return Ok(selected == 0),
+            KeyCode::Up | KeyCode::Char('k') => selected = (selected + 2) % 3,
+            KeyCode::Down | KeyCode::Char('j') => selected = (selected + 1) % 3,
+            KeyCode::Char('s') => return Ok(PostRecordChoice::Save),
+            KeyCode::Char('t') => return Ok(PostRecordChoice::SaveAndTranscribe),
+            KeyCode::Char('d') | KeyCode::Esc | KeyCode::Char('q') => {
+                return Ok(PostRecordChoice::Discard);
+            }
+            KeyCode::Enter => {
+                return Ok(match selected {
+                    0 => PostRecordChoice::Save,
+                    1 => PostRecordChoice::SaveAndTranscribe,
+                    _ => PostRecordChoice::Discard,
+                });
+            }
             _ => {}
         }
     }
+}
+
+fn save_transcript_for_audio(
+    audio_path: &std::path::Path,
+    transcript: &str,
+) -> io::Result<PathBuf> {
+    let parent = audio_path
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let stem = audio_path
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or("recording");
+    for suffix in 0..10_000_u32 {
+        let name = if suffix == 0 {
+            format!("{stem}_transcript.txt")
+        } else {
+            format!("{stem}_transcript_{suffix:02}.txt")
+        };
+        let path = parent.join(name);
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                if let Err(error) = writeln!(file, "{}", transcript.trim()) {
+                    let _ = fs::remove_file(&path);
+                    return Err(error);
+                }
+                if let Err(error) = file.sync_all() {
+                    drop(file);
+                    let _ = fs::remove_file(&path);
+                    return Err(error);
+                }
+                return Ok(path);
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not find an unused transcript filename",
+    ))
 }
 
 fn encode_wav(samples: &[f32], sample_rate: u32, channels: u16) -> io::Result<Vec<u8>> {
@@ -327,7 +431,7 @@ fn encode_wav(samples: &[f32], sample_rate: u32, channels: u16) -> io::Result<Ve
 
 #[cfg(test)]
 mod tests {
-    use super::{encode_wav, save_recording_at};
+    use super::{encode_wav, save_recording_at, save_transcript_for_audio};
     use std::fs;
 
     #[test]
@@ -366,6 +470,22 @@ mod tests {
             i16::from_le_bytes(fs::read(&second).unwrap()[44..46].try_into().unwrap()),
             16_383
         );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn transcript_saving_uses_collision_safe_name_next_to_audio() {
+        let dir =
+            std::env::temp_dir().join(format!("echomind-transcript-save-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let audio = dir.join("recording.wav");
+        let existing = dir.join("recording_transcript.txt");
+        fs::write(&existing, "keep me").unwrap();
+
+        let saved = save_transcript_for_audio(&audio, "hello transcript").unwrap();
+        assert_eq!(saved, dir.join("recording_transcript_01.txt"));
+        assert_eq!(fs::read_to_string(&existing).unwrap(), "keep me");
+        assert_eq!(fs::read_to_string(saved).unwrap(), "hello transcript\n");
         fs::remove_dir_all(dir).unwrap();
     }
 

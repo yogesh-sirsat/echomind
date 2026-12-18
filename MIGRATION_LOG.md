@@ -91,3 +91,34 @@ Port Gemini Files API upload and long-audio batch handling, then map the provide
 ### Next step
 
 Run the native Rust CI matrix and validate one Gemini API request with the user's own API key. Continue parity on recording-to-transcription and structured timestamp results, then update GoReleaser only after the Rust release plan's explicit cutover gates are met.
+
+## Checkpoint 12 - Record and transcribe from the post-record menu
+
+**Date:** 2026-12-19
+**Branch:** `rust-rewrite`
+
+### Changes
+
+- Added **Save WAV & Transcribe** to the post-record choices alongside Save WAV and Discard.
+- The transcription action saves the audio first, uses the configured provider and transcription settings, saves the transcript as a collision-safe text file beside the WAV, and adds audio/transcript entries to the existing history JSON with the audio linked to the transcript.
+- If the API or transcript write fails, the WAV is retained and added to history; the error is shown on screen and returned to stderr.
+- Added a transcribing status screen and updated keyboard hints. Existing partial-capture warning remains visible at the choice screen.
+- Added a collision-safety test for transcript filenames. Updated README and this checkpoint log. GoReleaser and Go source remain unchanged.
+
+### Verification
+
+- `cargo fmt --check` passed.
+- `cargo test --locked --offline` passed (29 tests).
+- `cargo clippy --locked --offline --all-targets -- -D warnings` passed on the Windows host.
+- The test suite uses mock Gemini endpoints; no live microphone or real Gemini API request was used.
+
+### Limitations
+
+- The post-record transcription currently saves the WAV first; transcribe-only without an audio file is not available.
+- The synchronous HTTP request temporarily blocks UI input, although the terminal displays a status message. A cancellable background task and batch progress UI are future work.
+- Transcript export from this menu is TXT only. Markdown/review/copy/retry features remain future work.
+- Native hosted CI, physical microphone validation, and a real credentialed API request remain outstanding.
+
+### Next step
+
+Run the final Rust checks and native CI matrix, then validate recording, WAV playback, and one Gemini API transcription on actual hardware/API credentials. Continue with responsive background transcription and review/save-format options while keeping the Go release path untouched.

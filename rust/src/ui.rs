@@ -35,7 +35,7 @@ pub fn render_recording_shell(frame: &mut Frame<'_>, status: &str) {
     );
 }
 
-/// Draw the first post-record decision screen. Transcription is not offered until it is implemented.
+/// Draw the post-record choices for saving, transcribing, or discarding a recording.
 pub fn render_post_record_menu(
     frame: &mut Frame<'_>,
     elapsed: Duration,
@@ -49,7 +49,8 @@ pub fn render_post_record_menu(
             Constraint::Length(3),
             Constraint::Length(3),
             Constraint::Length(3),
-            Constraint::Min(1),
+            Constraint::Length(3),
+            Constraint::Length(2),
         ])
         .split(area);
     frame.render_widget(
@@ -74,7 +75,14 @@ pub fn render_post_record_menu(
     } else {
         Style::default()
     };
-    let discard_style = if selected == 1 {
+    let transcribe_style = if selected == 1 {
+        Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default()
+    };
+    let discard_style = if selected == 2 {
         Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)
     } else {
         Style::default()
@@ -86,14 +94,22 @@ pub fn render_post_record_menu(
         content[1],
     );
     frame.render_widget(
-        Paragraph::new("Discard recording")
-            .style(discard_style)
+        Paragraph::new("Save WAV & Transcribe")
+            .style(transcribe_style)
             .block(Block::default().borders(Borders::ALL)),
         content[2],
     );
     frame.render_widget(
-        Paragraph::new("↑/↓: select  •  Enter: confirm  •  s: save  •  d/Esc: discard"),
+        Paragraph::new("Discard recording")
+            .style(discard_style)
+            .block(Block::default().borders(Borders::ALL)),
         content[3],
+    );
+    frame.render_widget(
+        Paragraph::new(
+            "Up/Down: select | Enter: confirm | s: save | t: save & transcribe | d: discard",
+        ),
+        content[4],
     );
 }
 
@@ -111,7 +127,7 @@ mod tests {
 
     #[test]
     fn recording_shell_renders_status_and_shortcuts() {
-        let backend = TestBackend::new(60, 12);
+        let backend = TestBackend::new(60, 16);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
             .draw(|frame| render_recording_shell(frame, "Microphone ready"))
@@ -128,7 +144,7 @@ mod tests {
 
     #[test]
     fn post_record_menu_offers_only_supported_actions() {
-        let backend = TestBackend::new(60, 12);
+        let backend = TestBackend::new(60, 16);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
             .draw(|frame| render_post_record_menu(frame, Duration::from_secs(65), 0, 0))
@@ -141,13 +157,13 @@ mod tests {
             .map(|cell| cell.symbol())
             .collect::<String>();
         assert!(rendered.contains("Save WAV"));
+        assert!(rendered.contains("Save WAV & Transcribe"));
         assert!(rendered.contains("Discard recording"));
-        assert!(!rendered.contains("Transcribe"));
     }
 
     #[test]
     fn post_record_menu_warns_when_audio_blocks_were_dropped() {
-        let backend = TestBackend::new(70, 12);
+        let backend = TestBackend::new(70, 16);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
             .draw(|frame| render_post_record_menu(frame, Duration::from_secs(10), 0, 3))
