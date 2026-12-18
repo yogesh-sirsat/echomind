@@ -1,0 +1,18 @@
+[package]
+name = "echomind-rs"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Terminal-native voice recorder and AI transcriber"
+license = "MIT"
+
+[[bin]]
+name = "echomind"
+path = "src/main.rs"
+
+[lib]
+name = "echomind"
+path = "src/lib.rs"
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }

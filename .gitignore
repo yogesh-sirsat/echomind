@@ -3,3 +3,4 @@ dist/
 .appdata
 .gocache
 .cache/
+rust/target/
