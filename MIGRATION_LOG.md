@@ -61,3 +61,41 @@ Complete the Go baseline inventory and capture executable help/version and suppo
 ### Next checkpoint
 
 Capture the Go CLI/release baseline, then implement configuration/history data models with fixture tests that load existing Go JSON. Preserve `~/.echomind` paths and JSON field names before adding UI or audio dependencies.
+
+## Checkpoint 2 — Go baseline inventory and JSON compatibility
+
+**Date:** 2026-12-18  
+**Branch:** `rust-rewrite`
+
+### Go baseline captured
+
+- Go root commands: `config`, `history`, `install`, `record`, and `transcript`; Cobra also provides `completion` and `help`. The Rust parser currently declares the five product commands, but has not ported completion generation.
+- Go root version format is `echomind version <version> (commit: <commit>, built: <date>)`; the checked-in local executable reports `dev (commit: none, built: unknown)`. Release builds inject those values with GoReleaser linker flags.
+- `.github/workflows/release.yml` runs on pushes to `main`, `v*` tags, and manual dispatch. Main/non-tag runs create snapshot builds; tag runs publish a GitHub release. It uses Go 1.24 from `go.mod`, a GoReleaser cross image, and `contents: write`.
+- `.goreleaser.yaml` targets Linux, Windows and macOS on amd64/arm64, excluding Windows arm64. Archives include `README.md`; Windows uses ZIP; checksums are named `checksums.txt`; version/commit/date are embedded. The local `dist/` contains a Windows amd64 executable and GoReleaser metadata/config, but no complete multi-platform release/checksum set. A real tagged release still needs to be captured before cutover.
+- The Go configuration file is `~/.echomind/config.json`; history is `~/.echomind/history.json`. Config fields/defaults and history record fields are modeled in `rust/src/config.rs`. Timestamp values are retained as RFC3339 strings so existing Go JSON is accepted without adding date-time dependencies at this stage.
+
+### Changes
+
+- Added Serde models for the existing config and history JSON schemas, Go-compatible defaults/provider model defaults, vocabulary parsing, home-path expansion, missing-file behavior, and JSON persistence helpers.
+- Added fixture-style tests for Go config JSON with omitted optional fields, Go history JSON with RFC3339 timestamps and absent optional fields, missing history files, provider defaults, and vocabulary parsing.
+- Kept the Go release files unchanged.
+
+### Verification
+
+- Go `echomind.exe --help` and `--version` captured successfully.
+- `cargo fmt --check` passed.
+- `cargo test --locked` passed (6 tests total).
+- `cargo clippy --locked --offline --all-targets -- -D warnings` passed.
+- Go test suite passed in the preceding checkpoint after resolving the UI switch-case duplicates and path separator test.
+
+### Current limitations
+
+- Config/history functions are not yet wired to the CLI; there is no interactive config or history UI.
+- Rust config save is atomic through a temporary file, but replacement behavior on Windows needs explicit verification before the CLI starts writing user config.
+- Baseline Go release checksums and tagged release assets are unavailable locally and must be recorded from a successful Go tag/release before production release cutover.
+- Go release CI runs snapshot builds on `main`; it remains unchanged during migration.
+
+### Next checkpoint
+
+Add integration tests for config/history persistence and path behavior, then wire the Rust `config` and `history` commands to non-destructive initial behavior. After that, evaluate and document audio/TUI crate choices across all target platforms before implementing capture.
