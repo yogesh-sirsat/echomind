@@ -1,12 +1,12 @@
 use crate::audio::AudioCapture;
 use crate::config::{self, Config};
-use crate::ui::render_recording_shell;
+use crate::ui::{render_post_record_menu, render_recording_shell};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use std::error::Error;
-use std::fs;
-use std::io;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -94,14 +94,39 @@ fn run_event_loop(
                 if samples.is_empty() {
                     return Err(io::Error::other("no microphone samples were captured").into());
                 }
-                let path = save_recording(config, samples, capture.sample_rate, capture.channels)?;
-                *status = format!(
-                    "Saved {} after {}",
-                    path.display(),
-                    format_duration(elapsed)
-                );
-                terminal.draw(|frame| render_recording_shell(frame, status))?;
-                std::thread::sleep(Duration::from_millis(900));
+                capture.pause().map_err(io::Error::other)?;
+                if run_post_record_menu(terminal, elapsed)? {
+                    let path =
+                        save_recording(config, samples, capture.sample_rate, capture.channels)?;
+                    let history_result = config::add_to_history(
+                        &config::history_file()?,
+                        config::HistoryEntry {
+                            timestamp: rfc3339_now(),
+                            file_name: path
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into_owned(),
+                            file_path: path.to_string_lossy().into_owned(),
+                            format: "wav".into(),
+                            r#type: Some("audio".into()),
+                            transcript_path: None,
+                        },
+                    );
+                    let done = match history_result {
+                        Ok(()) => format!(
+                            "Saved {} after {}",
+                            path.display(),
+                            format_duration(elapsed)
+                        ),
+                        Err(error) => format!(
+                            "Saved {}, but history could not be updated: {error}",
+                            path.display()
+                        ),
+                    };
+                    terminal.draw(|frame| render_recording_shell(frame, &done))?;
+                    std::thread::sleep(Duration::from_millis(900));
+                }
                 return Ok(());
             }
             _ => {}
@@ -129,6 +154,35 @@ fn format_duration(duration: Duration) -> String {
     format!("{:02}:{:02}", seconds / 60, seconds % 60)
 }
 
+fn rfc3339_now() -> String {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    rfc3339_from_unix(seconds)
+}
+
+fn rfc3339_from_unix(seconds: u64) -> String {
+    let days = (seconds / 86_400) as i64;
+    let day_seconds = seconds % 86_400;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    year += i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        day_seconds / 3_600,
+        (day_seconds % 3_600) / 60,
+        day_seconds % 60
+    )
+}
+
 fn save_recording(
     config: &Config,
     samples: &[f32],
@@ -141,9 +195,72 @@ fn save_recording(
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    let path = directory.join(format!("recording_{timestamp}.wav"));
-    fs::write(&path, encode_wav(samples, sample_rate, channels)?)?;
-    Ok(path)
+    save_recording_at(&directory, timestamp, samples, sample_rate, channels)
+}
+
+fn save_recording_at(
+    directory: &std::path::Path,
+    timestamp: u64,
+    samples: &[f32],
+    sample_rate: u32,
+    channels: u16,
+) -> io::Result<PathBuf> {
+    let wav = encode_wav(samples, sample_rate, channels)?;
+    for suffix in 0..10_000_u32 {
+        let name = if suffix == 0 {
+            format!("recording_{timestamp}.wav")
+        } else {
+            format!("recording_{timestamp}_{suffix:02}.wav")
+        };
+        let path = directory.join(name);
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(&wav) {
+                    let _ = fs::remove_file(&path);
+                    return Err(error);
+                }
+                if let Err(error) = file.sync_all() {
+                    drop(file);
+                    let _ = fs::remove_file(&path);
+                    return Err(error);
+                }
+                return Ok(path);
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not find an unused recording filename",
+    ))
+}
+
+fn run_post_record_menu(
+    terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
+    elapsed: Duration,
+) -> Result<bool, Box<dyn Error>> {
+    let mut selected = 0_usize;
+    loop {
+        terminal.draw(|frame| render_post_record_menu(frame, elapsed, selected))?;
+        if !event::poll(Duration::from_millis(100))? {
+            continue;
+        }
+        let Event::Key(key) = event::read()? else {
+            continue;
+        };
+        if key.kind != KeyEventKind::Press {
+            continue;
+        }
+        match key.code {
+            KeyCode::Up | KeyCode::Char('k') => selected = (selected + 1) % 2,
+            KeyCode::Down | KeyCode::Char('j') => selected = (selected + 1) % 2,
+            KeyCode::Char('s') => return Ok(true),
+            KeyCode::Char('d') | KeyCode::Esc | KeyCode::Char('q') => return Ok(false),
+            KeyCode::Enter => return Ok(selected == 0),
+            _ => {}
+        }
+    }
 }
 
 fn encode_wav(samples: &[f32], sample_rate: u32, channels: u16) -> io::Result<Vec<u8>> {
@@ -203,7 +320,8 @@ fn encode_wav(samples: &[f32], sample_rate: u32, channels: u16) -> io::Result<Ve
 
 #[cfg(test)]
 mod tests {
-    use super::encode_wav;
+    use super::{encode_wav, save_recording_at};
+    use std::fs;
 
     #[test]
     fn writes_pcm_wav_header_and_samples() {
@@ -226,5 +344,26 @@ mod tests {
     fn rejects_invalid_wav_format() {
         assert!(encode_wav(&[], 0, 1).is_err());
         assert!(encode_wav(&[], 44_100, 0).is_err());
+    }
+
+    #[test]
+    fn recording_filename_does_not_overwrite_existing_audio() {
+        let dir = std::env::temp_dir().join(format!("echomind-name-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let first = save_recording_at(&dir, 123, &[0.0], 44_100, 1).unwrap();
+        let second = save_recording_at(&dir, 123, &[0.5], 44_100, 1).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(fs::read(&first).unwrap()[44..], [0, 0]);
+        assert_eq!(
+            i16::from_le_bytes(fs::read(&second).unwrap()[44..46].try_into().unwrap()),
+            16_383
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn history_timestamp_uses_go_compatible_rfc3339_utc() {
+        assert_eq!(super::rfc3339_from_unix(0), "1970-01-01T00:00:00Z");
+        assert_eq!(super::rfc3339_from_unix(1_767_000_000).len(), 20);
     }
 }

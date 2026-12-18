@@ -197,4 +197,36 @@ Verify the recording flow on real microphone hardware and Linux/macOS CI. Then a
 
 ### Next checkpoint
 
-Manually validate microphone and WAV output on Windows, then run CI builds on Linux/macOS with their native audio prerequisites. Add collision-safe filenames and a post-record action menu/configurable WAV/MP3/FLAC selection only after those runtime checks establish a safe baseline.
+Manually validate microphone and WAV output on Windows, then run CI builds on Linux/macOS with their native audio prerequisites. Only add MP3/FLAC selection after codec behavior and packaging are verified.
+
+## Checkpoint 6 — Post-record save/discard and safe history writes
+
+**Date:** 2026-12-18  
+**Branch:** `rust-rewrite`
+
+### Changes
+
+- Added a post-record menu with only the currently implemented actions: Save WAV and Discard. It supports arrow/j-k navigation, Enter, `s`, and `d`/Escape/`q`.
+- Saving now creates files with `create_new` and tries a numeric suffix when the second-based filename already exists. Existing recordings are never overwritten by a name collision.
+- Saved WAV recordings are prepended to the existing Go-compatible history JSON as `audio` entries with RFC3339 UTC timestamps. If history persistence fails after the WAV is saved, the UI reports that separately and leaves the audio file intact.
+- Added RFC3339 timestamp conversion tests and tests proving filename collision handling preserves both recordings. Added a test that the post-record menu offers no transcription option while transcription is not implemented.
+- Updated `rust/README.md` and this checkpoint log.
+
+### Verification
+
+- `cargo fmt --check` passed.
+- `cargo test --locked --offline` passed (14 tests).
+- `cargo clippy --locked --offline --all-targets -- -D warnings` passed.
+- Automated checks use Ratatui's in-memory backend and temporary files; they do not require microphone hardware.
+
+### Current limitations and risks
+
+- Real microphone/WAV playback validation and Linux/macOS target builds are still unavailable in this environment.
+- The action menu intentionally has only Save WAV and Discard. It does not claim parity with Go's save/transcribe/save-both choices.
+- Output format selection remains WAV-only until MP3/FLAC encode support and packaging are verified.
+- Callback block drops are displayed but do not block saving. Future work should decide whether to warn, retry, or reject a lossy capture.
+- WAV writes use `sync_all`; failed writes attempt to remove the partial file. Disk-full/error behavior still needs manual validation.
+
+### Next checkpoint
+
+Inspect and test WAV persistence under disk/write errors, add a warning/decision for callback drops, and establish manual microphone validation instructions. Then verify Linux/macOS builds in CI with native audio dependencies before expanding format and transcription actions.

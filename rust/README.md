@@ -28,7 +28,7 @@ cargo clippy --locked --all-targets -- -D warnings
 - `cargo run -- history` reads and displays the existing `~/.echomind/history.json` format.
 - Config/history JSON models, defaults and persistence helpers are covered by unit tests.
 - The `record` command connects CPAL default-microphone capture to a Ratatui screen.
-- `record` now captures from the default microphone, supports pause/resume, cancel, elapsed time, and saves 16-bit PCM WAV to the configured directory. MP3/FLAC selection and the Go post-record menu are still pending.
+- `record` captures from the default microphone, supports pause/resume, cancel, and elapsed time. After stopping, choose **Save WAV** or **Discard**. Saved 16-bit PCM WAV files use collision-safe names, go to the configured directory, and are added to existing history JSON. MP3/FLAC selection and transcription choices are still pending.
 - Transcription, interactive configuration, history browsing, installation, and release packaging are not implemented yet. Those commands report that they are still migration scaffolds.
 
 Update this status as each migration checkpoint lands. See [`../MIGRATION_LOG.md`](../MIGRATION_LOG.md) for decisions, verification and the next task.
