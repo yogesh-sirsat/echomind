@@ -3,6 +3,7 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream};
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 
@@ -20,8 +21,15 @@ pub struct AudioCapture {
     stream: Stream,
     chunks: Receiver<Vec<f32>>,
     dropped_chunks: Arc<AtomicU64>,
+    stream_errors: Arc<StreamErrors>,
     pub sample_rate: u32,
     pub channels: u16,
+}
+
+#[derive(Default)]
+struct StreamErrors {
+    count: AtomicU64,
+    latest: Mutex<Option<String>>,
 }
 
 impl AudioCapture {
@@ -39,12 +47,14 @@ impl AudioCapture {
         let config: cpal::StreamConfig = supported.into();
         let (sender, chunks) = mpsc::sync_channel(CALLBACK_QUEUE_CHUNKS);
         let dropped_chunks = Arc::new(AtomicU64::new(0));
+        let stream_errors = Arc::new(StreamErrors::default());
         let stream = build_stream(
             &device,
             &config,
             supported.sample_format(),
             sender,
             Arc::clone(&dropped_chunks),
+            Arc::clone(&stream_errors),
         )?;
         stream
             .play()
@@ -54,6 +64,7 @@ impl AudioCapture {
             stream,
             chunks,
             dropped_chunks,
+            stream_errors,
             sample_rate,
             channels,
         })
@@ -71,6 +82,17 @@ impl AudioCapture {
     /// Number of callback blocks skipped because the consumer queue was full.
     pub fn dropped_chunks(&self) -> u64 {
         self.dropped_chunks.load(Ordering::Relaxed)
+    }
+
+    /// Return the number of backend stream warnings and the most recent message.
+    pub fn stream_errors(&self) -> (u64, Option<String>) {
+        let latest = self
+            .stream_errors
+            .latest
+            .lock()
+            .ok()
+            .and_then(|message| message.clone());
+        (self.stream_errors.count.load(Ordering::Relaxed), latest)
     }
 
     /// Pause microphone capture while keeping the stream available to resume.
@@ -93,11 +115,13 @@ fn build_stream(
     format: SampleFormat,
     sender: SyncSender<Vec<f32>>,
     dropped: Arc<AtomicU64>,
+    stream_errors: Arc<StreamErrors>,
 ) -> Result<Stream, String> {
     macro_rules! make_stream {
         ($sample:ty, $convert:expr) => {{
             let sender = sender;
             let dropped = dropped;
+            let stream_errors = stream_errors;
             device.build_input_stream(
                 config.clone(),
                 move |input: &[$sample], _| {
@@ -106,7 +130,12 @@ fn build_stream(
                         dropped.fetch_add(1, Ordering::Relaxed);
                     }
                 },
-                |error| eprintln!("microphone stream error: {error}"),
+                move |error| {
+                    stream_errors.count.fetch_add(1, Ordering::Relaxed);
+                    if let Ok(mut latest) = stream_errors.latest.lock() {
+                        *latest = Some(error.to_string());
+                    }
+                },
                 None,
             )
         }};

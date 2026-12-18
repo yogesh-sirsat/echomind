@@ -172,7 +172,7 @@ Use this checklist in migration pull requests and do not declare parity based on
 
 The migration is complete when all checklist items pass; existing Go config and history work without data loss; supported platform artifacts install and run on clean machines; provider and headless workflows behave as documented; Go and Rust release triggers cannot overlap; a tagged Rust release has been rehearsed and published; and the Go baseline remains recoverable from its tag and Git history.
 
-## Current migration status (Checkpoint 19)
+## Current migration status (Checkpoint 20)
 
 The Go application remains the production version. Rust has useful, tested Windows-host slices, but this is not a release-ready replacement. The status below distinguishes implemented paths from partial parity so later sessions do not mistake a working command for a finished feature.
 
@@ -188,6 +188,7 @@ The Go application remains the production version. Rust has useful, tested Windo
 - Voice-note-only save works with Live disabled and does not require an API key. Post-record transcription can be selected independently of Live. When Live is enabled, the recording UI explains that audio is streamed during capture; save-only skips Live transcript waiting/review and does not make a post-record transcription request.
 - Recording transcription reports which batch is currently being processed. Cancellation of in-flight blocking HTTP calls remains outstanding.
 - Rust terminal screens now use a shared accent palette, titled rounded panels, highlighted selection lists, and a selected-item detail pane for settings and history. Interactive sizing and color readability still need a manual terminal review.
+- Microphone backend warnings are surfaced in the recording UI instead of being printed repeatedly to stderr. If MP3/FLAC export cannot start because `ffmpeg` is missing, audio is saved as WAV and the actual format is reflected in history.
 - Mocked provider and Gemini text-generation tests, config/history fixtures, TUI rendering tests, and Windows-native Rust test/Clippy passes.
 
 ### Remaining work for the next checkpoints
@@ -227,4 +228,4 @@ The Go application remains the production version. Rust has useful, tested Windo
 
 ### Future audio customization scope
 
-Checkpoint 19 confirms independent voice-note-only, post-record transcription, and opt-in Live workflows and gives the Rust terminal screens a shared visual system. Recording retains the Go-matching choices from Checkpoint 16: output directory, file format, quality, waveform orientation, and per-recording name/folder/format/quality. Future product scope can add optional start/end trimming, loudness normalization with a selectable target, noise reduction, channel/sample-rate/bit-depth controls, export presets and metadata, and a non-destructive preview before saving. These are proposals for later checkpoints, not current behavior.
+Checkpoint 20 adds graceful microphone warning reporting and a WAV fallback if optional ffmpeg encoding is unavailable. The Rust workflow includes voice-note-only, post-record transcription, and opt-in Live paths, plus a shared terminal visual system. Recording retains the Go-matching choices from Checkpoint 16: output directory, file format, quality, waveform orientation, and per-recording name/folder/format/quality. Future product scope can add optional start/end trimming, loudness normalization with a selectable target, noise reduction, channel/sample-rate/bit-depth controls, export presets and metadata, and a non-destructive preview before saving. These are proposals for later checkpoints, not current behavior.

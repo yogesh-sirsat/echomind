@@ -342,3 +342,34 @@ Suggested commit message: `feat(rust): clarify voice note and transcription flow
 Run the Rust UI interactively at common terminal sizes and adjust any clipping or readability issues. Then continue with request cancellation and the remaining API, audio-device, platform, and release validation gates.
 
 Suggested commit message: `style(rust): refresh terminal UI screens`
+
+## Checkpoint 20 - Microphone warning and codec fallback handling
+
+**Date:** 2026-12-19
+**Branch:** `rust-rewrite`
+
+### Changes
+
+- Removed per-event `eprintln!` from CPAL's stream-error callback. The callback now stores a warning count and latest message; the recording UI reports the warning and notes that audio may contain gaps without flooding the terminal.
+- If the user selects MP3/FLAC while `ffmpeg` is missing, recording now saves a WAV copy instead of exiting with code 1. The completion message identifies the requested format, fallback format, and saved path; history records the actual WAV extension.
+- Other codec errors still surface as errors. The fallback is specifically for the missing-ffmpeg condition so it does not hide encoder failures.
+- Updated the Rust README and migration status. The Go implementation and GoReleaser remain unchanged.
+
+### Verification
+
+- `cargo fmt --check` passed.
+- `cargo check --locked --offline` passed.
+- `cargo clippy --locked --offline --all-targets -- -D warnings` passed; tests were not executed.
+- `git diff --check` passed.
+- No physical microphone or ffmpeg-absent runtime session was exercised; the reported device warning may reflect a hardware/backend issue and needs a real-device check.
+
+### Limitations
+
+- Backend stream warnings do not prove the microphone stream recovered; this change surfaces them and preserves the app workflow, but the user should inspect the recording for gaps.
+- MP3/FLAC export still requires `ffmpeg`. Without it, the application deliberately keeps the recording as WAV and reports that result.
+
+### Next checkpoint
+
+Try recording and stopping with WAV, then repeat with MP3/FLAC selected and `ffmpeg` absent. Check the saved WAV and history entry. Investigate any recurring device underrun/overrun on the affected audio backend and consider configurable device selection/buffer sizing if the problem persists.
+
+Suggested commit message: `fix(rust): preserve recordings on audio and codec warnings`

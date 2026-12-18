@@ -195,6 +195,7 @@ fn run_event_loop(
         if let Some(session) = live.as_mut() {
             session.poll();
         }
+        let (stream_error_count, stream_error) = capture.stream_errors();
         let elapsed = elapsed_time(*paused, *started, *prior_elapsed);
         terminal.draw(|frame| {
             let live_display = live
@@ -219,11 +220,14 @@ fn run_event_loop(
                 .map(|count| format!("\nLive audio chunks skipped: {count}"))
                 .unwrap_or_default();
             let text = format!(
-                "{}\nElapsed: {}\nCaptured samples: {}\nDropped callback blocks: {}",
+                "{}\nElapsed: {}\nCaptured samples: {}\nDropped callback blocks: {}{}",
                 status,
                 format_duration(elapsed),
                 samples.len(),
-                capture.dropped_chunks()
+                capture.dropped_chunks(),
+                stream_error
+                    .map(|error| format!("\nMicrophone warning ({stream_error_count}): {error}. Audio may contain gaps."))
+                    .unwrap_or_default()
             );
             render_live_recording(
                 frame,
@@ -296,10 +300,44 @@ fn run_event_loop(
                     }
                     None
                 };
+                let mut save_warning = None;
                 let audio_path = match choice {
-                    PostRecordChoice::Save | PostRecordChoice::SaveAndTranscribe => Some(
-                        save_recording(samples, capture.sample_rate, capture.channels, &selection)?,
-                    ),
+                    PostRecordChoice::Save | PostRecordChoice::SaveAndTranscribe => {
+                        match save_recording(
+                            samples,
+                            capture.sample_rate,
+                            capture.channels,
+                            &selection,
+                        ) {
+                            Ok(path) => Some(path),
+                            Err(error)
+                                if selection.format != "wav"
+                                    && error.kind() == io::ErrorKind::NotFound
+                                    && error.to_string().contains("requires ffmpeg on PATH") =>
+                            {
+                                let wav_selection = PostRecordSelection {
+                                    choice: selection.choice,
+                                    file_name: selection.file_name.clone(),
+                                    directory: selection.directory.clone(),
+                                    format: "wav".into(),
+                                    quality: selection.quality.clone(),
+                                };
+                                let path = save_recording(
+                                    samples,
+                                    capture.sample_rate,
+                                    capture.channels,
+                                    &wav_selection,
+                                )?;
+                                save_warning = Some(format!(
+                                    "{} export needs ffmpeg; saved WAV instead: {}",
+                                    selection.format.to_ascii_uppercase(),
+                                    path.display()
+                                ));
+                                Some(path)
+                            }
+                            Err(error) => return Err(error.into()),
+                        }
+                    }
                     _ => None,
                 };
                 let temporary_audio = if wants_transcription && audio_path.is_none() {
@@ -353,7 +391,11 @@ fn run_event_loop(
                                 .to_string_lossy()
                                 .into_owned(),
                             file_path: path.to_string_lossy().into_owned(),
-                            format: selection.format.clone(),
+                            format: path
+                                .extension()
+                                .and_then(|extension| extension.to_str())
+                                .unwrap_or("wav")
+                                .to_owned(),
                             r#type: Some("audio".into()),
                             transcript_path: transcript_path
                                 .map(|path| path.to_string_lossy().into_owned()),
@@ -384,7 +426,7 @@ fn run_event_loop(
                         },
                     )?;
                 }
-                let done = match (&audio_path, &transcript_result) {
+                let mut done = match (&audio_path, &transcript_result) {
                     (Some(audio), Ok(Some(transcript))) => format!(
                         "Saved audio and transcript: {} | {}",
                         audio.display(),
@@ -405,8 +447,16 @@ fn run_event_loop(
                     (None, Ok(None)) => "Transcript discarded".into(),
                     (None, Err(error)) => format!("Transcription failed: {error}"),
                 };
+                let has_save_warning = save_warning.is_some();
+                if let Some(warning) = save_warning {
+                    done = format!("{warning}\n{done}");
+                }
                 terminal.draw(|frame| render_recording_shell(frame, &done))?;
-                std::thread::sleep(Duration::from_millis(900));
+                std::thread::sleep(if has_save_warning {
+                    Duration::from_secs(3)
+                } else {
+                    Duration::from_millis(900)
+                });
                 transcript_result?;
                 return Ok(());
             }
