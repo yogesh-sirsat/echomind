@@ -282,8 +282,13 @@ mod tests {
             ..Config::default()
         };
         save_config(&path, config.clone()).unwrap();
+        let updated = Config {
+            speaker_diarization: true,
+            ..config
+        };
+        save_config(&path, updated.clone()).unwrap();
         let loaded = load_config(&path).unwrap();
-        assert_eq!(loaded, config);
+        assert_eq!(loaded, updated);
         fs::remove_dir_all(dir).unwrap();
     }
 

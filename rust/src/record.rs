@@ -1,7 +1,7 @@
 use crate::audio::AudioCapture;
 use crate::config::{self, Config};
 use crate::transcribe;
-use crate::ui::{render_post_record_menu, render_recording_shell};
+use crate::ui::{render_post_record_menu, render_recording_shell, render_transcript_review};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -9,6 +9,7 @@ use std::error::Error;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::PathBuf;
+use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub fn run() -> Result<(), Box<dyn Error>> {
@@ -97,30 +98,51 @@ fn run_event_loop(
                 }
                 capture.pause().map_err(io::Error::other)?;
                 let choice = run_post_record_menu(terminal, elapsed, capture.dropped_chunks())?;
-                if choice != PostRecordChoice::Discard {
-                    let path =
-                        save_recording(config, samples, capture.sample_rate, capture.channels)?;
-                    let transcript_result = if choice == PostRecordChoice::SaveAndTranscribe {
-                        let status = format!(
-                            "Saved {}. Transcribing with {} / {}...",
-                            path.display(),
-                            config.ai_provider,
-                            config.ai_model
-                        );
-                        terminal.draw(|frame| render_recording_shell(frame, &status))?;
-                        transcribe::transcribe_file(config, &path, None)
-                            .and_then(|text| {
-                                save_transcript_for_audio(&path, &text)
-                                    .map_err(|error| -> Box<dyn Error> { Box::new(error) })
-                            })
+                if choice == PostRecordChoice::Discard {
+                    return Ok(());
+                }
+                let audio_path = match choice {
+                    PostRecordChoice::Save | PostRecordChoice::SaveAndTranscribe => Some(
+                        save_recording(config, samples, capture.sample_rate, capture.channels)?,
+                    ),
+                    _ => None,
+                };
+                let wants_transcription = matches!(
+                    choice,
+                    PostRecordChoice::TranscribeOnly | PostRecordChoice::SaveAndTranscribe
+                );
+                let temporary_audio = if wants_transcription && audio_path.is_none() {
+                    Some(save_temporary_recording(
+                        samples,
+                        capture.sample_rate,
+                        capture.channels,
+                    )?)
+                } else {
+                    None
+                };
+                let transcript_result = if wants_transcription {
+                    let source = audio_path
+                        .as_deref()
+                        .or_else(|| temporary_audio.as_ref().map(|temp| temp.path.as_path()))
+                        .ok_or("no audio source available for transcription")?;
+                    transcribe_with_progress(terminal, config, source).and_then(|text| {
+                        match run_transcript_review(terminal, &text)? {
+                            Some(format) => save_transcript_for_recording(
+                                audio_path.as_deref(),
+                                config,
+                                &text,
+                                format,
+                            )
                             .map(Some)
-                    } else {
-                        Ok(None)
-                    };
-                    let transcript_path = transcript_result
-                        .as_ref()
-                        .ok()
-                        .and_then(|path| path.as_ref());
+                            .map_err(|error| -> Box<dyn Error> { Box::new(error) }),
+                            None => Ok(None),
+                        }
+                    })
+                } else {
+                    Ok(None)
+                };
+                let transcript_path = transcript_result.as_ref().ok().and_then(Option::as_ref);
+                if let Some(path) = &audio_path {
                     config::add_to_history(
                         &config::history_file()?,
                         config::HistoryEntry {
@@ -137,43 +159,52 @@ fn run_event_loop(
                                 .map(|path| path.to_string_lossy().into_owned()),
                         },
                     )?;
-                    if let Some(transcript_path) = transcript_path {
-                        config::add_to_history(
-                            &config::history_file()?,
-                            config::HistoryEntry {
-                                timestamp: rfc3339_now(),
-                                file_name: transcript_path
-                                    .file_name()
-                                    .unwrap_or_default()
-                                    .to_string_lossy()
-                                    .into_owned(),
-                                file_path: transcript_path.to_string_lossy().into_owned(),
-                                format: "txt".into(),
-                                r#type: Some("transcript".into()),
-                                transcript_path: None,
-                            },
-                        )?;
-                    }
-                    let done = match &transcript_result {
-                        Ok(Some(transcript_path)) => format!(
-                            "Saved audio and transcript: {} | {}",
-                            path.display(),
-                            transcript_path.display()
-                        ),
-                        Ok(None) => format!(
-                            "Saved {} after {}",
-                            path.display(),
-                            format_duration(elapsed)
-                        ),
-                        Err(error) => format!(
-                            "Saved {}, but transcription failed: {error}",
-                            path.display()
-                        ),
-                    };
-                    terminal.draw(|frame| render_recording_shell(frame, &done))?;
-                    std::thread::sleep(Duration::from_millis(900));
-                    transcript_result?;
                 }
+                if let Some(path) = transcript_path {
+                    config::add_to_history(
+                        &config::history_file()?,
+                        config::HistoryEntry {
+                            timestamp: rfc3339_now(),
+                            file_name: path
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into_owned(),
+                            file_path: path.to_string_lossy().into_owned(),
+                            format: path
+                                .extension()
+                                .and_then(|ext| ext.to_str())
+                                .unwrap_or("txt")
+                                .to_owned(),
+                            r#type: Some("transcript".into()),
+                            transcript_path: None,
+                        },
+                    )?;
+                }
+                let done = match (&audio_path, &transcript_result) {
+                    (Some(audio), Ok(Some(transcript))) => format!(
+                        "Saved audio and transcript: {} | {}",
+                        audio.display(),
+                        transcript.display()
+                    ),
+                    (Some(audio), Ok(None)) => format!(
+                        "Saved {} after {}",
+                        audio.display(),
+                        format_duration(elapsed)
+                    ),
+                    (Some(audio), Err(error)) => format!(
+                        "Saved {}, but transcription failed: {error}",
+                        audio.display()
+                    ),
+                    (None, Ok(Some(transcript))) => {
+                        format!("Transcript saved to {}", transcript.display())
+                    }
+                    (None, Ok(None)) => "Transcript discarded".into(),
+                    (None, Err(error)) => format!("Transcription failed: {error}"),
+                };
+                terminal.draw(|frame| render_recording_shell(frame, &done))?;
+                std::thread::sleep(Duration::from_millis(900));
+                transcript_result?;
                 return Ok(());
             }
             _ => {}
@@ -286,6 +317,7 @@ fn save_recording_at(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PostRecordChoice {
     Save,
+    TranscribeOnly,
     SaveAndTranscribe,
     Discard,
 }
@@ -308,17 +340,19 @@ fn run_post_record_menu(
             continue;
         }
         match key.code {
-            KeyCode::Up | KeyCode::Char('k') => selected = (selected + 2) % 3,
-            KeyCode::Down | KeyCode::Char('j') => selected = (selected + 1) % 3,
+            KeyCode::Up | KeyCode::Char('k') => selected = (selected + 3) % 4,
+            KeyCode::Down | KeyCode::Char('j') => selected = (selected + 1) % 4,
             KeyCode::Char('s') => return Ok(PostRecordChoice::Save),
-            KeyCode::Char('t') => return Ok(PostRecordChoice::SaveAndTranscribe),
+            KeyCode::Char('t') => return Ok(PostRecordChoice::TranscribeOnly),
+            KeyCode::Char('b') => return Ok(PostRecordChoice::SaveAndTranscribe),
             KeyCode::Char('d') | KeyCode::Esc | KeyCode::Char('q') => {
                 return Ok(PostRecordChoice::Discard);
             }
             KeyCode::Enter => {
                 return Ok(match selected {
                     0 => PostRecordChoice::Save,
-                    1 => PostRecordChoice::SaveAndTranscribe,
+                    1 => PostRecordChoice::TranscribeOnly,
+                    2 => PostRecordChoice::SaveAndTranscribe,
                     _ => PostRecordChoice::Discard,
                 });
             }
@@ -327,27 +361,197 @@ fn run_post_record_menu(
     }
 }
 
-fn save_transcript_for_audio(
-    audio_path: &std::path::Path,
+fn run_transcript_review(
+    terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
     transcript: &str,
+) -> Result<Option<&'static str>, Box<dyn Error>> {
+    let mut selected = 0_usize;
+    let mut scroll = 0_u16;
+    loop {
+        terminal.draw(|frame| render_transcript_review(frame, transcript, selected, scroll))?;
+        if !event::poll(Duration::from_millis(100))? {
+            continue;
+        }
+        let Event::Key(key) = event::read()? else {
+            continue;
+        };
+        if key.kind != KeyEventKind::Press {
+            continue;
+        }
+        match key.code {
+            KeyCode::Up | KeyCode::Char('k') => scroll = scroll.saturating_sub(1),
+            KeyCode::Down | KeyCode::Char('j') => scroll = scroll.saturating_add(1),
+            KeyCode::Left => selected = (selected + 2) % 3,
+            KeyCode::Right => selected = (selected + 1) % 3,
+            KeyCode::Char('t') => return Ok(Some("txt")),
+            KeyCode::Char('m') => return Ok(Some("md")),
+            KeyCode::Char('d') | KeyCode::Esc | KeyCode::Char('q') => return Ok(None),
+            KeyCode::Enter => {
+                return Ok(match selected {
+                    0 => Some("txt"),
+                    1 => Some("md"),
+                    _ => None,
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Let a user review a generated transcript and optionally save it with a history entry.
+pub fn review_transcript_and_save(
+    config: &Config,
+    transcript: &str,
+    audio_path: Option<&std::path::Path>,
+) -> Result<Option<PathBuf>, Box<dyn Error>> {
+    let mut terminal = ratatui::init();
+    let result = (|| -> Result<Option<PathBuf>, Box<dyn Error>> {
+        let Some(format) = run_transcript_review(&mut terminal, transcript)? else {
+            return Ok(None);
+        };
+        let path = save_transcript_for_recording(audio_path, config, transcript, format)?;
+        config::add_to_history(
+            &config::history_file()?,
+            config::HistoryEntry {
+                timestamp: rfc3339_now(),
+                file_name: path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                file_path: path.to_string_lossy().into_owned(),
+                format: format.to_owned(),
+                r#type: Some("transcript".into()),
+                transcript_path: None,
+            },
+        )?;
+        Ok(Some(path))
+    })();
+    ratatui::restore();
+    result
+}
+
+fn transcribe_with_progress(
+    terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>,
+    config: &Config,
+    audio_path: &std::path::Path,
+) -> Result<String, Box<dyn Error>> {
+    let config = config.clone();
+    let audio_path = audio_path.to_path_buf();
+    let (sender, receiver) = mpsc::channel::<Result<String, String>>();
+    let worker = std::thread::spawn(move || {
+        let result = transcribe::transcribe_file(&config, &audio_path, None)
+            .map_err(|error| error.to_string());
+        let _ = sender.send(result);
+    });
+    let spinner = ["|", "/", "-", "\\"];
+    let mut frame_index = 0;
+    let result = loop {
+        let status = format!(
+            "{} Transcribing with Gemini/API provider. Please wait...",
+            spinner[frame_index % spinner.len()]
+        );
+        terminal.draw(|frame| render_recording_shell(frame, &status))?;
+        frame_index += 1;
+        match receiver.recv_timeout(Duration::from_millis(120)) {
+            Ok(result) => break result,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                break Err("transcription worker stopped unexpectedly".into());
+            }
+        }
+    };
+    worker.join().map_err(|_| "transcription worker panicked")?;
+    result.map_err(|error| io::Error::other(error).into())
+}
+
+struct TemporaryAudio {
+    path: PathBuf,
+}
+
+impl Drop for TemporaryAudio {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn save_temporary_recording(
+    samples: &[f32],
+    sample_rate: u32,
+    channels: u16,
+) -> io::Result<TemporaryAudio> {
+    let bytes = encode_wav(samples, sample_rate, channels)?;
+    let dir = std::env::temp_dir();
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    for suffix in 0..100_u8 {
+        let path = dir.join(format!(
+            "echomind-record-{}-{nonce}-{suffix}.wav",
+            std::process::id()
+        ));
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                if let Err(error) = file.write_all(&bytes) {
+                    let _ = fs::remove_file(&path);
+                    return Err(error);
+                }
+                return Ok(TemporaryAudio { path });
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not allocate a temporary audio filename",
+    ))
+}
+
+fn save_transcript_for_recording(
+    audio_path: Option<&std::path::Path>,
+    config: &Config,
+    transcript: &str,
+    format: &str,
 ) -> io::Result<PathBuf> {
     let parent = audio_path
-        .parent()
-        .unwrap_or_else(|| std::path::Path::new("."));
-    let stem = audio_path
-        .file_stem()
+        .and_then(std::path::Path::parent)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(config::expand_path(&config.default_directory)));
+    fs::create_dir_all(&parent)?;
+    let base = audio_path
+        .and_then(std::path::Path::file_stem)
         .and_then(|name| name.to_str())
-        .unwrap_or("recording");
+        .map(|stem| format!("{stem}_transcript"))
+        .unwrap_or_else(|| {
+            let seconds = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            format!("transcript_{seconds}")
+        });
+    let content = if format == "md" {
+        format!(
+            "# Transcript\n\n*Generated: {} | Engine: {} ({})*\n\n{}\n",
+            rfc3339_now(),
+            config.ai_provider,
+            config.ai_model,
+            transcript.trim()
+        )
+    } else {
+        format!("{}\n", transcript.trim())
+    };
     for suffix in 0..10_000_u32 {
         let name = if suffix == 0 {
-            format!("{stem}_transcript.txt")
+            format!("{base}.{format}")
         } else {
-            format!("{stem}_transcript_{suffix:02}.txt")
+            format!("{base}_{suffix:02}.{format}")
         };
         let path = parent.join(name);
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut file) => {
-                if let Err(error) = writeln!(file, "{}", transcript.trim()) {
+                if let Err(error) = file.write_all(content.as_bytes()) {
                     let _ = fs::remove_file(&path);
                     return Err(error);
                 }
@@ -431,7 +635,8 @@ fn encode_wav(samples: &[f32], sample_rate: u32, channels: u16) -> io::Result<Ve
 
 #[cfg(test)]
 mod tests {
-    use super::{encode_wav, save_recording_at, save_transcript_for_audio};
+    use super::{encode_wav, save_recording_at, save_transcript_for_recording};
+    use crate::config::Config;
     use std::fs;
 
     #[test]
@@ -482,10 +687,34 @@ mod tests {
         let existing = dir.join("recording_transcript.txt");
         fs::write(&existing, "keep me").unwrap();
 
-        let saved = save_transcript_for_audio(&audio, "hello transcript").unwrap();
+        let saved = save_transcript_for_recording(
+            Some(&audio),
+            &Config::default(),
+            "hello transcript",
+            "txt",
+        )
+        .unwrap();
         assert_eq!(saved, dir.join("recording_transcript_01.txt"));
         assert_eq!(fs::read_to_string(&existing).unwrap(), "keep me");
         assert_eq!(fs::read_to_string(saved).unwrap(), "hello transcript\n");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn markdown_transcripts_include_model_metadata() {
+        let dir =
+            std::env::temp_dir().join(format!("echomind-transcript-md-{}", std::process::id()));
+        let config = Config {
+            default_directory: dir.to_string_lossy().into_owned(),
+            ai_provider: "gemini".into(),
+            ai_model: "gemini-transcribe-1".into(),
+            ..Config::default()
+        };
+        let saved = save_transcript_for_recording(None, &config, "hello transcript", "md").unwrap();
+        let text = fs::read_to_string(saved).unwrap();
+        assert!(text.starts_with("# Transcript\n\n*Generated:"));
+        assert!(text.contains("Engine: gemini (gemini-transcribe-1)"));
+        assert!(text.ends_with("hello transcript\n"));
         fs::remove_dir_all(dir).unwrap();
     }
 

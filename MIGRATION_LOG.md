@@ -122,3 +122,38 @@ Run the native Rust CI matrix and validate one Gemini API request with the user'
 ### Next step
 
 Run the final Rust checks and native CI matrix, then validate recording, WAV playback, and one Gemini API transcription on actual hardware/API credentials. Continue with responsive background transcription and review/save-format options while keeping the Go release path untouched.
+
+## Checkpoint 13 - Transcribe-only, transcript review, and history browser
+
+**Date:** 2026-12-19
+**Branch:** `rust-rewrite`
+
+### Changes
+
+- Expanded the post-record menu to **Save WAV**, **Transcribe only**, **Save WAV & Transcribe**, and **Discard**. Transcribe-only writes a uniquely named temporary WAV and removes it when the operation is done.
+- Moved recording-triggered transcription to a worker thread. The terminal stays responsive enough to redraw a spinner while the blocking provider request runs. API cancellation and per-batch progress are not implemented.
+- Added a transcript preview with scrolling and TXT, Markdown, or discard choices. Markdown exports include generation time and configured provider/model metadata. Output filenames are collision-safe.
+- Connected the same preview flow to `transcript <file>` by default. `--plain` and `--out` remain available for scripts.
+- Replaced the plain `history` listing with a selectable Ratatui browser showing the selected record's type, format, timestamp, audio path, and linked transcript path.
+- Replaced the read-only config report with a small interactive editor for provider/default model, mode, diarization, timestamps, and batch length. The editor never displays the API key; saving an existing config file is covered by a replacement test on Windows.
+- Implemented `install`: copy the executable and `em` shorthand to `~/.echomind/bin`, preserving/replacing existing targets through a staged copy. It prints PATH instructions and does not edit the user's PATH automatically.
+- Updated the README and added renderer, export, config editor, and installer tests. Go sources and GoReleaser are unchanged.
+
+### Verification
+
+- `cargo fmt --check` passed.
+- `cargo test --locked --offline` passed (36 tests), including transcript TXT/Markdown writes, Ratatui history/review/config rendering, config replacement, and staged installer replacement.
+- `cargo clippy --locked --offline --all-targets -- -D warnings` passed on the Windows host.
+- No real Gemini API key, microphone, or hosted native CI was used in this checkpoint.
+
+### Limitations
+
+- The spinner keeps the screen rendering while the request runs, but there is no cancel control, batch progress indicator, or timeout adjustment from the UI.
+- The history browser is read-only: it does not open, delete, or rename files.
+- The config editor changes a common subset; directory, translation language, custom vocabulary, and direct API key entry are not editable there. History browsing is read-only.
+- The installer does not modify PATH or create shell profile entries. Clipboard copy, transcript retry/summarize/polish, MP3/FLAC encode, and OS matrix release packaging remain outstanding.
+- Real device behavior, Linux/macOS native builds, and a credentialed Gemini request still require manual/hosted validation.
+
+### Next step
+
+Continue parity with history file actions, clipboard and transcript AI actions, codec support, and release packaging. Keep the GoReleaser workflow intact until all release and platform gates are verified.
